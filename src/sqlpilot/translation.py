@@ -88,8 +88,10 @@ def _literals(query: str) -> tuple[list[str], list[str]]:
 def _placeholders(question: str, query: str) -> tuple[str, dict[str, str]]:
     """Swap each gold literal the question holds as a word for [Vn].
 
-    Longest literal first, so "Clerical Staff" wins over "Staff". The map gives each
-    placeholder the text as the question wrote it.
+    Longest literal first, so "Clerical Staff" wins over "Staff". Only a literal the
+    question holds exactly once is swapped, and not a single letter: a repeat or a
+    value such as "a" is also an ordinary word, so it stays raw and the literal check
+    guards it. The map gives each placeholder the text as written.
     """
     strings, numbers = _literals(query)
     by_case = {text.casefold(): text for text in [*strings, *numbers]}
@@ -97,9 +99,15 @@ def _placeholders(question: str, query: str) -> tuple[str, dict[str, str]]:
         (
             text
             for text in by_case.values()
-            if re.search(
-                rf"(?<![\w.]){re.escape(text)}(?!\w|\.\d)", question, re.IGNORECASE
+            if (len(text) > 1 or text.isdigit())
+            and len(
+                re.findall(
+                    rf"(?<![\w.]){re.escape(text)}(?!\w|\.\d)",
+                    question,
+                    re.IGNORECASE,
+                )
             )
+            == 1
         ),
         key=len,
         reverse=True,
@@ -242,7 +250,9 @@ def join_translations(
     """Join the Adaption download rows to their gold SQL and check them.
 
     A row has original_completion (our row_id), target_language_code (the language)
-    and original_prompt (the translation). Rows coded "original" are skipped.
+    and original_prompt (the translation). Rows coded "original" hold the uploaded
+    text: a translation whose upload differs from the prompt rebuilt today is dropped
+    as upload_mismatch, one with no original row as original_missing.
 
     The database and gold query always come from the English example, never from the
     translation. A row is dropped for an unknown row_id or language, a repeat, an
@@ -260,6 +270,11 @@ def join_translations(
     dropped: Counter[tuple[str, str]] = Counter()
     seen: set[tuple[str, str]] = set()
     returned: defaultdict[str, set[str]] = defaultdict(set)
+    uploaded = {
+        row["original_completion"]: row["original_prompt"]
+        for row in translated
+        if row.get("target_language_code") == "original"
+    }
     for row in (r for r in translated if r.get("target_language_code") != "original"):
         language = row.get("target_language_code")
         row_id = row["original_completion"] or ""
@@ -267,15 +282,19 @@ def join_translations(
         if example is None:
             dropped[language or "", "unknown_row"] += 1
             continue
+        if language in languages:
+            returned[language].add(row_id)
         prompt = row["original_prompt"]
         if prompt is None or language is None:
             dropped[language or "", "missing_value"] += 1
             continue
-        mapping = _placeholders(example.question, example.query)[1]
+        sent, mapping = _placeholders(example.question, example.query)
         restored = _restore(prompt, mapping)
-        if language in languages:
-            returned[language].add(row_id)
-        if language not in languages:
+        if row_id not in uploaded:
+            dropped[language, "original_missing"] += 1
+        elif uploaded[row_id] != sent:
+            dropped[language, "upload_mismatch"] += 1
+        elif language not in languages:
             dropped[language, "unknown_language"] += 1
         elif (row_id, language) in seen:
             dropped[language, "duplicate"] += 1

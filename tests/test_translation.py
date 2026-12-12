@@ -3,7 +3,7 @@
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -11,10 +11,18 @@ from sqlpilot.data_cli import main
 from sqlpilot.pilot import SYSTEM_PROMPT
 from sqlpilot.spiderdata import Example, read_jsonl, write_examples
 from sqlpilot.translation import (
+    _placeholders,  # ruff: ignore[import-private-name]  # pyright: ignore[reportPrivateUsage]
+    _row_id,  # ruff: ignore[import-private-name]  # pyright: ignore[reportPrivateUsage]
     export_train,
-    join_translations,
     write_job,
 )
+from sqlpilot.translation import join_translations as join_uploaded
+
+if TYPE_CHECKING:
+    from collections import Counter
+    from collections.abc import Iterable, Mapping
+
+    from sqlpilot.translation import Translated
 
 LANGUAGES = ("de", "fr")
 DUTCH = Example(
@@ -35,6 +43,28 @@ def _row(row_id: str, language: str, prompt: str) -> dict[str, str]:
         "target_language_code": language,
         "original_prompt": prompt,
     }
+
+
+def join_translations(
+    examples: Iterable[Example],
+    translated: Iterable[Mapping[str, str | None]],
+    languages: tuple[str, ...] = LANGUAGES,
+) -> tuple[list[Translated], Counter[tuple[str, str]], Counter[str]]:
+    """Join as the service would deliver: each translated row's original row added."""
+    examples, rows = list(examples), list(translated)
+    sent = {_row_id(e.id): _placeholders(e.question, e.query)[0] for e in examples}
+    have = {
+        r["original_completion"]
+        for r in rows
+        if r.get("target_language_code") == "original"
+    }
+    originals = [
+        _row(row_id, "original", prompt)
+        for row_id, prompt in sent.items()
+        if row_id not in have
+        and any(r.get("original_completion") == row_id for r in rows)
+    ]
+    return join_uploaded(examples, [*rows, *originals], languages)
 
 
 def test_the_job_has_only_a_join_id_and_the_question(tmp_path: Path) -> None:
@@ -115,7 +145,7 @@ def test_a_translated_identifier_is_dropped() -> None:
 
 
 SEX = Example(
-    2, "shop", "Students with sex M?", "SELECT * FROM s WHERE sex = 'M'", "easy"
+    2, "shop", "Students with sex Male?", "SELECT * FROM s WHERE sex = 'Male'", "easy"
 )
 
 
@@ -125,7 +155,7 @@ SEX = Example(
         ("ja", "[V1]の学生は何人ですか。", None),
         ("de", "Wie viele Studenten haben Geschlecht [V1]?", None),
         ("de", "Wie viele Studenten sind Männer?", "placeholder_lost"),
-        ("fr", "Combien d'étudiants ont le sexe M ?", "placeholder_lost"),
+        ("fr", "Combien d'étudiants ont le sexe Male ?", "placeholder_lost"),
         ("fr", "Combien d'étudiants ont le sexe [V1] [V2] ?", "placeholder_lost"),
     ],
 )
@@ -138,7 +168,7 @@ def test_a_translation_keeps_every_placeholder_and_adds_none(
     assert len(kept) == (reason is None)
     assert dropped == ({(language, reason): 1} if reason is not None else {})
     if reason is None:
-        assert "M" in kept[0].question
+        assert "Male" in kept[0].question
 
 
 @pytest.mark.parametrize(
@@ -223,7 +253,13 @@ def test_the_join_table_lists_rows_of_unlisted_languages_as_other(
     _ = translated.write_text(
         "".join(
             json.dumps(row) + "\n"
-            for row in (_row("q7", "xx", "Dutch 5"), _row("q99", "xx", "Dutch 5"))
+            for row in (
+                _row(
+                    "q7", "original", "List items made in [V1] with price above [V2]."
+                ),
+                _row("q7", "xx", "Dutch 5"),
+                _row("q99", "xx", "Dutch 5"),
+            )
         ),
         encoding="utf-8",
     )
@@ -363,8 +399,13 @@ def test_the_cli_runs_select_job_join_and_export(
     main(["select", "--rows", str(rows), "--out", str(picked), "--count", "1"])
     main(["job", "--rows", str(picked), "--out", str(job), "--languages", "de"])
     translated, joined = tmp_path / "translated.jsonl", tmp_path / "joined.jsonl"
+    uploaded = _row("q7", "original", "List items made in [V1] with price above [V2].")
     _ = translated.write_text(
-        json.dumps(_row("q7", "de", "Preis [V2] in [V1]")) + "\n", encoding="utf-8"
+        "".join(
+            json.dumps(row) + "\n"
+            for row in (uploaded, _row("q7", "de", "Preis [V2] in [V1]"))
+        ),
+        encoding="utf-8",
     )
     main([
         "join",
@@ -394,19 +435,19 @@ def test_the_cli_runs_select_job_join_and_export(
     assert b"\r" not in (tmp_path / "out" / "train.jsonl").read_bytes()
 
 
-def test_values_become_placeholders_longest_first_and_repeats_share_one(
+def test_values_become_placeholders_longest_first_and_a_repeat_stays_raw(
     tmp_path: Path,
 ) -> None:
     example = Example(
         1,
         "shop",
-        "Show the Staff of Clerical Staff, and clerical staff, in 2010 not 20100.",
-        "SELECT 1 WHERE a = 'Clerical Staff' AND b = 'staff' AND y = 2010",
+        "Show Clerical Staff, Dallas and Dallas, in 2010 not 20100.",
+        "SELECT 1 WHERE a = 'Clerical Staff' AND b = 'Dallas' AND y = 2010",
         "easy",
     )
     write_job([example], tmp_path / "job.jsonl", LANGUAGES)
     assert read_jsonl(tmp_path / "job.jsonl")[0]["prompt"] == (
-        "Show the [V2] of [V1], and [V1], in [V3] not 20100."
+        "Show [V1], Dallas and Dallas, in [V2] not 20100."
     )
 
 
@@ -431,11 +472,61 @@ def test_a_real_placeholder_row_is_put_back_with_the_english_casing(
     assert kept[0].question == case["restored"]
 
 
+def test_a_one_letter_value_or_a_repeat_stays_raw_but_a_digit_and_a_single_word_swap(
+    tmp_path: Path,
+) -> None:
+    cases = [
+        ("Who got a grade A in code 10018?", "grade = 'A' AND code = 10018"),
+        ("Registries with code 'Electoral' or electoral?", "code = 'Electoral'"),
+        ("Top 3 schools in Tax?", "n = 3 AND t = 'Tax'"),
+    ]
+    examples = [
+        Example(i, "shop", question, f"SELECT x WHERE {where}", "easy")
+        for i, (question, where) in enumerate(cases, 1)
+    ]
+    write_job(examples, tmp_path / "job.jsonl", LANGUAGES)
+    assert [row["prompt"] for row in read_jsonl(tmp_path / "job.jsonl")] == [
+        "Who got a grade A in code [V1]?",
+        "Registries with code 'Electoral' or electoral?",
+        "Top [V2] schools in [V1]?",
+    ]
+
+
+def test_a_placeholder_glued_to_a_word_is_dropped_as_literal_changed() -> None:
+    beds = Example(
+        3, "shop", "Rooms with king bed?", "SELECT x WHERE a = 'king'", "easy"
+    )
+    kept, dropped, _ = join_translations(
+        [beds], [_row("q3", "de", "Räume mit [V1]bett?")], ("de",)
+    )
+    assert not kept
+    assert dropped == {("de", "literal_changed"): 1}
+
+
+def test_a_row_uploaded_with_other_placeholders_than_today_is_dropped() -> None:
+    old = "List items made in [V2] with price above [V1]."
+    rows = [
+        _row("q7", "original", old),
+        _row("q7", "de", "Zeige Artikel aus [V2] mit Preis über [V1]."),
+    ]
+    kept, dropped, _ = join_uploaded([DUTCH], rows, ("de",))
+    assert not kept
+    assert dropped == {("de", "upload_mismatch"): 1}
+
+
+def test_a_translation_with_no_original_row_is_dropped() -> None:
+    rows = [_row("q7", "de", "Zeige Artikel aus [V1] mit Preis über [V2].")]
+    kept, dropped, _ = join_uploaded([DUTCH], rows, ("de",))
+    assert not kept
+    assert dropped == {("de", "original_missing"): 1}
+
+
 def test_a_null_prompt_or_language_is_dropped_and_counted() -> None:
     rows: list[dict[str, str | None]] = [
         {**_row("q7", "de", ""), "original_prompt": None},
         {**_row("q7", "de", "x"), "target_language_code": None},
     ]
-    kept, dropped, _ = join_translations([DUTCH], rows, LANGUAGES)
+    kept, dropped, missing = join_translations([DUTCH], rows, LANGUAGES)
     assert not kept
     assert dropped == {("de", "missing_value"): 1, ("", "missing_value"): 1}
+    assert missing == {"fr": 1}
