@@ -89,6 +89,11 @@ def test_a_prediction_cannot_change_the_database(db: Path) -> None:
     assert execution_match(db, "SELECT name FROM singer", "SELECT name FROM singer")
 
 
+def test_the_official_year_of_curdate_rewrite_is_applied(db: Path) -> None:
+    query = "SELECT name FROM singer WHERE YEAR(CURDATE()) = 2020"
+    assert execution_match(db, query, query)
+
+
 def test_a_gold_query_that_fails_is_an_error(db: Path) -> None:
     with pytest.raises(ValueError, match="gold"):
         execution_match(db, "SELECT 1", "SELECT * FROM nowhere")

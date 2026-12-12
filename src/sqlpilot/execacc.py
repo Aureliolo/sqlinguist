@@ -1,8 +1,9 @@
-"""Execution accuracy on Spider SQLite databases, as test-suite-sql-eval compares.
+"""Execution accuracy on one Spider SQLite database, as test-suite-sql-eval compares.
 
 Usage: execution_match(db_path, predicted_sql, gold_sql).
 """
 
+import re
 import sqlite3
 import time
 from collections import Counter
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 Row = tuple[object, ...]
-TIMEOUT_SECONDS = 5.0
+TIMEOUT_SECONDS = 10.0
 PROGRESS_STEPS = 10_000
 
 
@@ -34,7 +35,10 @@ def _normalise(sql: str) -> str:
     tokens = cast(
         "Iterator[_Token]", sqlparse.parse(sql)[0].flatten()
     )  # sqlparse is untyped
-    return "".join(token.value for token in tokens if token.value.lower() != "distinct")
+    sql = "".join(token.value for token in tokens if token.value.lower() != "distinct")
+    return re.sub(
+        r"YEAR\s*\(\s*CURDATE\s*\(\s*\)\s*\)\s*", "2020", sql, flags=re.IGNORECASE
+    )
 
 
 def _run(db_path: Path, sql: str, timeout: float) -> list[Row] | None:

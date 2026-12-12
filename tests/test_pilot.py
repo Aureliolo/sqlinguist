@@ -1,0 +1,163 @@
+"""The Kaggle pilot script, run with a stub generator on tiny fixtures."""
+
+import json
+import sqlite3
+from typing import TYPE_CHECKING
+
+import pytest
+
+from sqlpilot.pilot import (
+    Question,
+    build_prompt,
+    extract_sql,
+    fetch,
+    load_questions,
+    run,
+    sample_ids,
+    schema_of,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Path:
+    path = tmp_path / "db.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE singer (id INTEGER, name TEXT)")
+    connection.execute("CREATE TABLE concert (id INTEGER, singer_id INTEGER)")
+    connection.executemany("INSERT INTO singer VALUES (?, ?)", [(1, "Ann"), (2, "Bob")])
+    connection.commit()
+    connection.close()
+    return path
+
+
+def questions(db: Path) -> list[Question]:
+    return [
+        Question(i, language, db, f"question {i}", "SELECT name FROM singer")
+        for language in ("en", "de")
+        for i in range(3)
+    ]
+
+
+def test_sampled_ids_are_distinct_sorted_and_fixed_by_the_seed() -> None:
+    ids = sample_ids(1034, 200, seed=0)
+    assert ids == sorted(set(ids))
+    assert len(ids) == 200
+    assert ids[0] >= 0
+    assert ids[-1] < 1034
+    assert ids == sample_ids(1034, 200, seed=0)
+    assert ids != sample_ids(1034, 200, seed=1)
+
+
+def test_the_schema_is_the_create_table_statements(db: Path) -> None:
+    schema = schema_of(db)
+    assert "CREATE TABLE singer (id INTEGER, name TEXT)" in schema
+    assert "CREATE TABLE concert" in schema
+
+
+def test_the_prompt_has_the_schema_a_empty_hint_and_the_question() -> None:
+    prompt = build_prompt("CREATE TABLE t (a INTEGER);", "Wie viele Sänger gibt es?")
+    assert "CREATE TABLE t (a INTEGER);" in prompt
+    assert "Wie viele Sänger gibt es?" in prompt
+    assert "Hint: None" in prompt
+
+
+@pytest.mark.parametrize(
+    ("output", "sql"),
+    [
+        ("```sql\nSELECT 1\n```", "SELECT 1"),
+        ("```SQL\nSELECT a,\n  b FROM t;\nSELECT 2;\n```", "SELECT a, b FROM t"),
+        ("```sql\nSELECT 1\n``` then ```sql\nSELECT 2\n```", "SELECT 2"),
+        ("```sql\nSELECT 1 -- note\n/* x */ FROM t\n```", "SELECT 1 FROM t"),
+        ("SELECT 1", ""),
+        ("```sql\nSELECT 1", ""),
+    ],
+)
+def test_the_sql_is_extracted_from_the_model_output(output: str, sql: str) -> None:
+    assert extract_sql(output) == sql
+
+
+def test_a_run_writes_one_line_per_question_with_the_fields_needed(
+    tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "predictions.jsonl"
+
+    def generate(prompts: list[str]) -> list[str]:
+        return [
+            "```sql\nSELECT name FROM singer\n```"
+            if "question 0" in p
+            else "```sql\nSELECT 1\n```"
+            for p in prompts
+        ]
+
+    run(questions(db), generate, out, batch_size=4)
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 6
+    assert set(rows[0]) == {
+        "id",
+        "language",
+        "prediction",
+        "gold",
+        "correct",
+        "seconds",
+    }
+    assert {(r["language"], r["id"]): r["correct"] for r in rows} == {
+        (language, i): i == 0 for language in ("en", "de") for i in range(3)
+    }
+    assert all(r["seconds"] >= 0 for r in rows)
+
+
+def test_a_run_cut_short_resumes_without_repeating_finished_questions(
+    tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "predictions.jsonl"
+    calls: list[int] = []
+
+    def breaks_on_the_second_batch(prompts: list[str]) -> list[str]:
+        calls.append(len(prompts))
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return ["```sql\nSELECT name FROM singer\n```"] * len(prompts)
+
+    with pytest.raises(KeyboardInterrupt):
+        run(questions(db), breaks_on_the_second_batch, out, batch_size=2)
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 2
+
+    resumed: list[int] = []
+
+    def finishes(prompts: list[str]) -> list[str]:
+        resumed.append(len(prompts))
+        return ["SELECT name FROM singer"] * len(prompts)
+
+    run(questions(db), finishes, out, batch_size=2)
+    assert sum(resumed) == 4
+    keys = [
+        (r["language"], r["id"])
+        for r in map(json.loads, out.read_text(encoding="utf-8").splitlines())
+    ]
+    assert len(keys) == len(set(keys)) == 6
+
+
+def test_questions_are_read_from_the_dev_files_without_downloading_what_exists(
+    tmp_path: Path, db: Path
+) -> None:
+    for language in ("en", "de"):
+        path = tmp_path / f"multispider/with_english_value/dev_{language}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                [{"db_id": "d", "question": f"q-{language}", "query": "SELECT 1"}]
+            ),
+            encoding="utf-8",
+        )
+    target = tmp_path / "spider/database/d/d.sqlite"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(db.read_bytes())
+    loaded = load_questions(tmp_path, ("en", "de"))
+    assert [(q.id, q.language, q.question, q.gold, q.db_path) for q in loaded] == [
+        (0, "en", "q-en", "SELECT 1", target),
+        (0, "de", "q-de", "SELECT 1", target),
+    ]
+    assert fetch("spider/database/d/d.sqlite", tmp_path) == target
