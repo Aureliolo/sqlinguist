@@ -110,6 +110,13 @@ def _keeps_literals(english: str, translation: str, query: str) -> bool:
     )
 
 
+def _untranslated(english: str, translation: str) -> bool:
+    def normal(text: str) -> str:
+        return " ".join(text.casefold().split())
+
+    return not normal(translation) or normal(translation) == normal(english)
+
+
 def _keeps_identifiers(english: str, translation: str, query: str) -> bool:
     return all(
         re.search(rf"(?<!\w){re.escape(name)}(?!\w)", translation)
@@ -126,9 +133,10 @@ def join_translations(
     """Join rows (row_id, language, prompt) to their gold SQL and check them.
 
     The database and gold query always come from the English example, never from the
-    translation. A row is dropped for an unknown row_id or language, a repeat, a gold
-    literal that was in the English question but not in the translation, or a code-like
-    identifier that was in the English question but not in the translation.
+    translation. A row is dropped for an unknown row_id or language, a repeat, an
+    empty or unchanged prompt, a gold literal that was in the English question but not
+    in the translation, or a code-like identifier that was in the English question but
+    not in the translation.
     """
     by_id = {_row_id(example.id): example for example in examples}
     kept: list[Translated] = []
@@ -142,6 +150,8 @@ def join_translations(
             dropped["unknown_language"] += 1
         elif (row["row_id"], row["language"]) in seen:
             dropped["duplicate"] += 1
+        elif _untranslated(example.question, row["prompt"]):
+            dropped["untranslated"] += 1
         elif not _keeps_literals(example.question, row["prompt"], example.query):
             dropped["literal_changed"] += 1
         elif not _keeps_identifiers(example.question, row["prompt"], example.query):

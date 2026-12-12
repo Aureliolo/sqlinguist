@@ -145,10 +145,28 @@ def test_export_writes_english_and_translated_chat_rows_and_audit_samples(
 def test_the_audit_sample_holds_at_most_100_rows_per_language(tmp_path: Path) -> None:
     spider = _spider(tmp_path)
     rows = [Example(i, "shop", f"Dutch {i}", "SELECT 1", "easy") for i in range(150)]
-    translated = [_row(f"q{i}", "fr", f"Dutch {i}") for i in range(150)]
+    translated = [_row(f"q{i}", "fr", f"Néerlandais {i}") for i in range(150)]
     joined, _ = join_translations(rows, translated, LANGUAGES)
     export_train(rows, joined, spider, tmp_path / "out")
     assert len(read_jsonl(tmp_path / "out" / "audit-fr.jsonl")) == 100
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "",
+        "  ",
+        "zzz"[:0] + "  list ITEMS made in dutch with price above 5. ",
+        DUTCH.question,
+    ],
+)
+def test_an_empty_or_unchanged_prompt_is_dropped(prompt: str) -> None:
+    plain = Example(
+        9, "shop", "List items made in Dutch with price above 5.", "SELECT 1", "easy"
+    )
+    joined, dropped = join_translations([plain], [_row("q9", "de", prompt)], LANGUAGES)
+    assert joined == []
+    assert dropped["untranslated"] == 1
 
 
 def test_the_cli_runs_select_job_join_and_export(tmp_path: Path) -> None:
