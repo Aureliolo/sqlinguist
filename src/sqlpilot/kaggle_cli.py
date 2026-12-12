@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from importlib.metadata import version
 from pathlib import Path
 
 SLUG = "adaption-sql-pilot"
@@ -17,14 +18,18 @@ SCRIPT = "pilot.py"
 # The console script from the same environment, so the right kaggle always runs.
 KAGGLE = str(Path(sys.executable).parent / "kaggle")
 IMPORT_LINE = "from sqlpilot.execacc import execution_match\n"
-PREAMBLE = (
-    "from __future__ import annotations\n\n"
-    "import subprocess\nimport sys\n\n"
-    "subprocess.run(\n"
-    '    [sys.executable, "-m", "pip", "install", "-q"]\n'
-    '    + ["transformers==5.27.1", "sqlparse"],\n'
-    "    check=True,\n)\n\n"
-)
+
+
+def preamble() -> str:
+    # sqlparse is pinned to the locked version so the kernel scores as the tests do.
+    return (
+        "from __future__ import annotations\n\n"
+        "import subprocess\nimport sys\n\n"
+        "subprocess.run(\n"
+        '    [sys.executable, "-m", "pip", "install", "-q"]\n'
+        f'    + ["transformers==5.27.1", "sqlparse=={version("sqlparse")}"],\n'
+        "    check=True,\n)\n\n"
+    )
 
 
 def build_script() -> str:
@@ -32,7 +37,7 @@ def build_script() -> str:
     package = Path(__file__).parent
     pilot = (package / "pilot.py").read_text(encoding="utf-8")
     scorer = (package / "execacc.py").read_text(encoding="utf-8")
-    return PREAMBLE + pilot.replace(IMPORT_LINE, scorer + "\n")
+    return preamble() + pilot.replace(IMPORT_LINE, scorer + "\n")
 
 
 def stage(directory: Path, user: str) -> None:

@@ -5,7 +5,7 @@ import json
 import re
 import sqlite3
 import types
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 import pytest
 
@@ -18,7 +18,6 @@ from sqlpilot.pilot import (
     fetch,
     load_questions,
     run,
-    sample_ids,
     schema_of,
 )
 
@@ -46,20 +45,23 @@ def questions(db: Path) -> list[Question]:
     ]
 
 
-def test_sampled_ids_are_distinct_sorted_and_fixed_by_the_seed() -> None:
-    ids = sample_ids(1034, 200, seed=0)
-    assert ids == sorted(set(ids))
-    assert len(ids) == 200
-    assert ids[0] >= 0
-    assert ids[-1] < 1034
-    assert ids == sample_ids(1034, 200, seed=0)
-    assert ids != sample_ids(1034, 200, seed=1)
-
-
-def test_the_schema_is_the_create_table_statements(db: Path) -> None:
-    schema = schema_of(db)
-    assert "CREATE TABLE singer (id INTEGER, name TEXT)" in schema
-    assert "CREATE TABLE concert" in schema
+def test_the_schema_is_the_create_statements_in_the_benchmark_layout(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "crlf.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "CREATE TABLE a (id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n x TEXT)"
+    )
+    connection.execute("CREATE TABLE b (id INTEGER)")
+    connection.execute("INSERT INTO a (x) VALUES ('y')")
+    connection.commit()
+    connection.close()
+    assert schema_of(path) == (
+        "CREATE TABLE a (id INTEGER PRIMARY KEY AUTOINCREMENT,\n x TEXT)\n\n"
+        "CREATE TABLE sqlite_sequence(name,seq)\n\n"
+        "CREATE TABLE b (id INTEGER)"
+    )
 
 
 def test_the_prompt_has_the_schema_a_empty_hint_and_the_question() -> None:
@@ -76,6 +78,11 @@ def test_the_prompt_has_the_schema_a_empty_hint_and_the_question() -> None:
         ("```SQL\nSELECT a,\n  b FROM t;\nSELECT 2;\n```", "SELECT a, b FROM t"),
         ("```sql\nSELECT 1\n``` then ```sql\nSELECT 2\n```", "SELECT 2"),
         ("```sql\nSELECT 1 -- note\n/* x */ FROM t\n```", "SELECT 1 FROM t"),
+        ("```sqlite\nSELECT 1\n```", "SELECT 1"),
+        ("```\nSELECT 1\n```", "SELECT 1"),
+        ("```sql SELECT 1```", "SELECT 1"),
+        ("```sql\nSELECT 'x;y'; SELECT 2\n```", "SELECT 'x;y'"),
+        ('```sql\nSELECT "a;b" FROM t;\n```', 'SELECT "a;b" FROM t'),
         ("SELECT 1", ""),
         ("```sql\nSELECT 1", ""),
     ],
@@ -225,17 +232,17 @@ def test_answers_stay_with_their_own_question_after_a_split(
         for i in range(3)
     ]
 
-    def echoes_and_fails_on_en_1(prompts: list[str]) -> list[str]:
-        if any("en question 1" in p for p in prompts):
+    def echoes_and_fails_on_en_2(prompts: list[str]) -> list[str]:
+        if any("en question 2" in p for p in prompts):
             raise GenerationOutOfMemoryError
         found = [re.search(r"Question: (.*)$", p) for p in prompts]
         return [f"```sql\nSELECT '{m.group(1)}'\n```" for m in found if m]
 
-    run(asked, echoes_and_fails_on_en_1, out, batch_size=3)
+    run(asked, echoes_and_fails_on_en_2, out, batch_size=3)
     rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 6
     for r in rows:
-        if (r["language"], r["id"]) == ("en", 1):
+        if (r["language"], r["id"]) == ("en", 2):
             assert r["error"] == "oom"
         else:
             assert r["prediction"] == f"SELECT '{r['language']} question {r['id']}'"
@@ -253,12 +260,10 @@ class FakeBatch(dict[str, Any]):
 def test_a_torch_out_of_memory_becomes_a_generation_out_of_memory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    emptied: list[bool] = []
     torch = types.SimpleNamespace(
         float16="float16",
-        OutOfMemoryError=FakeOutOfMemoryError,
         inference_mode=contextlib.nullcontext,
-        cuda=types.SimpleNamespace(empty_cache=lambda: emptied.append(True)),
+        cuda=types.SimpleNamespace(OutOfMemoryError=FakeOutOfMemoryError),
     )
 
     class Model:
@@ -292,4 +297,73 @@ def test_a_torch_out_of_memory_becomes_a_generation_out_of_memory(
     monkeypatch.setattr("sqlpilot.pilot.importlib.import_module", modules.__getitem__)
     with pytest.raises(GenerationOutOfMemoryError):
         Generator()(["prompt"])
-    assert emptied
+
+
+def test_later_batches_start_at_the_size_that_worked(tmp_path: Path, db: Path) -> None:
+    out = tmp_path / "predictions.jsonl"
+    seen: list[int] = []
+
+    def fits_four(prompts: list[str]) -> list[str]:
+        seen.append(len(prompts))
+        if len(prompts) > 4:
+            raise GenerationOutOfMemoryError
+        return ["SELECT name FROM singer"] * len(prompts)
+
+    many = [Question(i, "en", db, f"question {i}", "SELECT 1") for i in range(24)]
+    run(many, fits_four, out, batch_size=8)
+    assert seen == [8, 4, 4, 4, 4, 4, 4]
+
+
+def write_dev(root: Path, language: str, items: list[tuple[str, str]]) -> None:
+    path = root / f"multispider/with_english_value/dev_{language}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps([{"db_id": d, "question": "q", "query": g} for d, g in items]),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        [("d", "SELECT 1"), ("d", "SELECT 2")],
+        [("d", "SELECT 1")],
+        [("e", "SELECT 1"), ("d", "SELECT 2")],
+    ],
+)
+def test_language_files_that_do_not_line_up_are_refused(
+    tmp_path: Path, db: Path, other: list[tuple[str, str]]
+) -> None:
+    write_dev(tmp_path, "en", [("d", "SELECT 1"), ("d", "SELECT 3")])
+    write_dev(tmp_path, "de", other)
+    for db_id in ("d", "e"):
+        target = tmp_path / f"spider/database/{db_id}/{db_id}.sqlite"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(db.read_bytes())
+    with pytest.raises(ValueError, match="does not line up"):
+        load_questions(tmp_path, ("en", "de"))
+
+
+def test_a_download_has_a_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[object] = []
+
+    class Response:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b"data"
+
+    def urlopen(_url: str, **kwargs: object) -> Response:
+        seen.append(kwargs.get("timeout"))
+        return Response()
+
+    monkeypatch.setattr("sqlpilot.pilot.urllib.request.urlopen", urlopen)
+    assert fetch("a/b.json", tmp_path).read_bytes() == b"data"
+    assert seen
+    assert isinstance(seen[0], int | float)

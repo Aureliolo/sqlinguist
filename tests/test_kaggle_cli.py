@@ -1,6 +1,7 @@
 """Staging the kernel and building the Kaggle commands."""
 
 import json
+from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 from sqlpilot.kaggle_cli import (
@@ -23,6 +24,8 @@ def test_the_script_is_one_self_contained_file() -> None:
     assert "sqlpilot" not in script
     assert "def execution_match(" in script
     assert "def run(" in script
+    locked = version("sqlparse")
+    assert f"sqlparse=={locked}" in script.split("def ")[0]
 
 
 def test_staging_writes_the_script_and_metadata_for_a_t4_with_internet(

@@ -4,9 +4,22 @@ Measurement pilot for a multilingual text-to-SQL model. It runs base Qwen3.5-4B 
 MultiSpider dev (the `with_English_value` variant, built on Spider's SQLite databases) and reports
 execution accuracy per language and seconds per question on a Kaggle T4.
 
-The prompt, SQL extraction and scoring follow a public Qwen3.5 Spider benchmark, so the English
-score can be checked against it. Scoring follows the execution check of Spider's test-suite-sql-eval,
-on the original database only.
+The prompt, schema text, SQL extraction and scoring follow a public Qwen3.5 Spider benchmark, so the
+English score can be checked against it (the benchmark reports 77.08 on the Spider dev set).
+Scoring follows the execution check of Spider's test-suite-sql-eval, on the original database only.
+
+Where the pilot still differs from the benchmark:
+
+- The questions are MultiSpider's English file, not Spider's own. The two sets are the same 1,034
+  dev questions, but the wording can differ.
+- The schema text is read from each database's `sqlite_master`. It was compared with the
+  benchmark's `schema_raw` field for all 20 Spider dev databases and is identical, including
+  `sqlite_sequence` where a database has one. The benchmark's notebook itself was not read.
+- Extraction cuts at the first statement end outside string literals and strips comments. The
+  benchmark only collapses whitespace and strips a trailing semicolon, so a reply with two
+  statements is scored on its first here and as a whole there.
+- Generation is batched, left-padded FP16 greedy decoding. A batch that runs out of memory is split,
+  which can change a greedy output a little, so reruns need not match exactly.
 
 ## Gate
 
@@ -26,7 +39,7 @@ uv run pilot-kaggle push --user YOUR_KAGGLE_USER
 ```
 
 The kernel is private, uses a T4 GPU and has internet on. It downloads the model and the data, runs
-200 questions per language (en, de, fr, ja, zh) and writes `predictions.jsonl`. It saves after every
+every dev question in each language (en, de, fr, ja, zh) and writes `predictions.jsonl`. It saves after every
 batch and resumes from that file if it is run again in the same session.
 
 Pull the output once the run has finished:
@@ -43,7 +56,7 @@ uv run pilot-summary out/predictions.jsonl --compare other/predictions.jsonl
 ```
 
 This prints accuracy per language with a paired bootstrap 95% interval over question ids, the gap to
-English, and the median seconds per question. Seconds are the batch time divided by the batch size. The last column counts questions scored wrong because they ran out of GPU memory even alone.
+English, and the median seconds per question. Seconds are the batch time divided by the batch size, including any failed attempts before a split, and the median covers the same questions as accuracy. The last column counts questions scored wrong because they ran out of GPU memory even alone.
 `--compare` adds an exact McNemar test per language against a second predictions file.
 
 ## Licence

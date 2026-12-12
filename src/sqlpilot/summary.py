@@ -58,11 +58,11 @@ def summarise(predictions: list[Prediction]) -> list[LanguageSummary]:
         msg = f"no {BASELINE} predictions to compare against"
         raise ValueError(msg)
     correct = {language: dict[int, bool]() for language in languages}
-    seconds = {language: list[float]() for language in languages}
+    seconds = {language: dict[int, float]() for language in languages}
     failed = {language: set[int]() for language in languages}
     for p in predictions:
         correct[p["language"]][p["id"]] = p["correct"]
-        seconds[p["language"]].append(p["seconds"])
+        seconds[p["language"]][p["id"]] = p["seconds"]
         if p.get("error") == "oom":
             failed[p["language"]].add(p["id"])
     ids = sorted(set(correct[BASELINE]).intersection(*correct.values()))
@@ -90,7 +90,7 @@ def summarise(predictions: list[Prediction]) -> list[LanguageSummary]:
                 interval=_interval(accuracy[language]),
                 gap=point - sum(outcomes[BASELINE]) / len(ids),
                 gap_interval=_interval(gaps),
-                median_seconds=statistics.median(seconds[language]),
+                median_seconds=statistics.median(seconds[language][i] for i in ids),
                 out_of_memory=len(failed[language].intersection(ids)),
             )
         )

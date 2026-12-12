@@ -119,3 +119,10 @@ def test_out_of_memory_rows_are_counted_per_language(
     assert lines[1].endswith("out of memory")
     assert lines[2].split()[-1] == "0"
     assert lines[3].split()[-1] == "3"
+
+
+def test_median_seconds_cover_the_same_questions_as_accuracy() -> None:
+    slow = [record(i, "en", correct=False, seconds=1000.0) for i in range(100, 150)]
+    rows = [*records(), *slow]
+    summary = {row.language: row for row in summarise(rows)}
+    assert summary["en"].median_seconds == 1.0

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 Row = tuple[object, ...]
-TIMEOUT_SECONDS = 10.0
+TIMEOUT_SECONDS = 30.0
 PROGRESS_STEPS = 10_000
 
 
