@@ -43,7 +43,7 @@ uv run pilot-summary out/predictions.jsonl --compare other/predictions.jsonl
 ```
 
 This prints accuracy per language with a paired bootstrap 95% interval over question ids, the gap to
-English, and the median seconds per question. Seconds are the batch time divided by the batch size.
+English, and the median seconds per question. Seconds are the batch time divided by the batch size. The last column counts questions scored wrong because they ran out of GPU memory even alone.
 `--compare` adds an exact McNemar test per language against a second predictions file.
 
 ## Licence

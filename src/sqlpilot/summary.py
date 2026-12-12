@@ -10,7 +10,7 @@ import random
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 BASELINE = "en"
 RESAMPLES = 2000
@@ -25,6 +25,7 @@ class Prediction(TypedDict):
     gold: str
     correct: bool
     seconds: float
+    error: NotRequired[str]
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class LanguageSummary:
     gap: float
     gap_interval: tuple[float, float]
     median_seconds: float
+    out_of_memory: int
 
 
 def load(path: Path) -> list[Prediction]:
@@ -57,9 +59,12 @@ def summarise(predictions: list[Prediction]) -> list[LanguageSummary]:
         raise ValueError(msg)
     correct = {language: dict[int, bool]() for language in languages}
     seconds = {language: list[float]() for language in languages}
+    failed = {language: set[int]() for language in languages}
     for p in predictions:
         correct[p["language"]][p["id"]] = p["correct"]
         seconds[p["language"]].append(p["seconds"])
+        if p.get("error") == "oom":
+            failed[p["language"]].add(p["id"])
     ids = sorted(set(correct[BASELINE]).intersection(*correct.values()))
     outcomes = {language: [correct[language][i] for i in ids] for language in languages}
 
@@ -86,6 +91,7 @@ def summarise(predictions: list[Prediction]) -> list[LanguageSummary]:
                 gap=point - sum(outcomes[BASELINE]) / len(ids),
                 gap_interval=_interval(gaps),
                 median_seconds=statistics.median(seconds[language]),
+                out_of_memory=len(failed[language].intersection(ids)),
             )
         )
     return summaries
@@ -136,6 +142,7 @@ def _line(row: LanguageSummary) -> str:
             _signed(row.gap),
             f"[{_signed(row.gap_interval[0])}, {_signed(row.gap_interval[1])}]",
             f"{row.median_seconds:.2f}",
+            str(row.out_of_memory),
         ]
     )
 
@@ -153,6 +160,7 @@ def main(argv: list[str] | None = None) -> None:
         "gap to en (points)",
         "gap interval",
         "median s/question",
+        "out of memory",
     ]
     lines = [METRIC, "  ".join(header)]
     lines.extend(_line(row) for row in summarise(load(args.predictions)))

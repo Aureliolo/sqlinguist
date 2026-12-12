@@ -1,13 +1,17 @@
 """The Kaggle pilot script, run with a stub generator on tiny fixtures."""
 
+import contextlib
 import json
+import re
 import sqlite3
-from typing import TYPE_CHECKING
+import types
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from sqlpilot.pilot import (
     GenerationOutOfMemoryError,
+    Generator,
     Question,
     build_prompt,
     extract_sql,
@@ -209,3 +213,83 @@ def test_questions_are_read_from_the_dev_files_without_downloading_what_exists(
         (0, "de", "q-de", "SELECT 1", target),
     ]
     assert fetch("spider/database/d/d.sqlite", tmp_path) == target
+
+
+def test_answers_stay_with_their_own_question_after_a_split(
+    tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "predictions.jsonl"
+    asked = [
+        Question(i, language, db, f"{language} question {i}", "SELECT 1")
+        for language in ("en", "de")
+        for i in range(3)
+    ]
+
+    def echoes_and_fails_on_en_1(prompts: list[str]) -> list[str]:
+        if any("en question 1" in p for p in prompts):
+            raise GenerationOutOfMemoryError
+        found = [re.search(r"Question: (.*)$", p) for p in prompts]
+        return [f"```sql\nSELECT '{m.group(1)}'\n```" for m in found if m]
+
+    run(asked, echoes_and_fails_on_en_1, out, batch_size=3)
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 6
+    for r in rows:
+        if (r["language"], r["id"]) == ("en", 1):
+            assert r["error"] == "oom"
+        else:
+            assert r["prediction"] == f"SELECT '{r['language']} question {r['id']}'"
+
+
+class FakeOutOfMemoryError(Exception):
+    pass
+
+
+class FakeBatch(dict[str, Any]):
+    def to(self, _device: str) -> FakeBatch:
+        return self
+
+
+def test_a_torch_out_of_memory_becomes_a_generation_out_of_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    emptied: list[bool] = []
+    torch = types.SimpleNamespace(
+        float16="float16",
+        OutOfMemoryError=FakeOutOfMemoryError,
+        inference_mode=contextlib.nullcontext,
+        cuda=types.SimpleNamespace(empty_cache=lambda: emptied.append(True)),
+    )
+
+    class Model:
+        def to(self, _device: str) -> Model:
+            return self
+
+        def eval(self) -> Model:
+            return self
+
+        def generate(self, **_kwargs: object) -> None:
+            raise FakeOutOfMemoryError
+
+    class Tokenizer:
+        def apply_chat_template(self, *_args: object, **_kwargs: object) -> str:
+            return "text"
+
+        def __call__(self, *_args: object, **_kwargs: object) -> FakeBatch:
+            return FakeBatch(input_ids=types.SimpleNamespace(shape=(1, 1)))
+
+    def load_tokenizer(*_args: object, **_kwargs: object) -> Tokenizer:
+        return Tokenizer()
+
+    def load_model(*_args: object, **_kwargs: object) -> Model:
+        return Model()
+
+    transformers = types.SimpleNamespace(
+        AutoTokenizer=types.SimpleNamespace(from_pretrained=load_tokenizer),
+        AutoModelForImageTextToText=types.SimpleNamespace(from_pretrained=load_model),
+    )
+    modules = {"torch": torch, "transformers": transformers}
+    monkeypatch.setattr("sqlpilot.pilot.importlib.import_module", modules.__getitem__)
+    with pytest.raises(GenerationOutOfMemoryError):
+        Generator()(["prompt"])
+    assert emptied

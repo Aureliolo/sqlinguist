@@ -14,9 +14,14 @@ if TYPE_CHECKING:
 
 
 def record(
-    question_id: int, language: str, *, correct: bool, seconds: float = 1.0
+    question_id: int,
+    language: str,
+    *,
+    correct: bool,
+    seconds: float = 1.0,
+    error: str | None = None,
 ) -> Prediction:
-    return {
+    row: Prediction = {
         "id": question_id,
         "language": language,
         "prediction": "SELECT 1",
@@ -24,6 +29,9 @@ def record(
         "correct": correct,
         "seconds": seconds,
     }
+    if error is not None:
+        row["error"] = error
+    return row
 
 
 def records() -> list[Prediction]:
@@ -91,3 +99,23 @@ def test_mcnemar_counts_discordant_pairs_and_gives_the_exact_p_value() -> None:
     assert result.p_value == pytest.approx(2 / 256)
     (tie,) = mcnemar(first, first)
     assert tie.p_value == 1.0
+
+
+def test_out_of_memory_rows_are_counted_per_language(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rows = [record(i, "en", correct=True) for i in range(10)]
+    rows += [
+        record(i, "de", correct=i >= 3, error="oom" if i < 3 else None)
+        for i in range(10)
+    ]
+    summary = {row.language: row for row in summarise(rows)}
+    assert summary["en"].out_of_memory == 0
+    assert summary["de"].out_of_memory == 3
+    path = tmp_path / "predictions.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    main([str(path)])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1].endswith("out of memory")
+    assert lines[2].split()[-1] == "0"
+    assert lines[3].split()[-1] == "3"
