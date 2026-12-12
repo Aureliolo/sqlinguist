@@ -132,6 +132,7 @@ def test_a_run_writes_one_line_per_question_with_the_fields_needed(
         (language, i): i == 0 for language in ("en", "de") for i in range(3)
     }
     assert all(r["seconds"] >= 0 for r in rows)
+    assert b"\r" not in out.read_bytes()
 
 
 def test_a_run_cut_short_resumes_without_repeating_finished_questions(

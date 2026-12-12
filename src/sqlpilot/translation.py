@@ -31,12 +31,10 @@ NUMBER = re.compile(r"(?<![A-Za-z0-9_.])[0-9]+(?:\.[0-9]+)?(?![A-Za-z0-9_])")
 AUDIT_SIZE = 100
 AUDIT_SEED = 0
 CODE_LIKE = re.compile(r"_|\d|.[A-Z]")
-# A prompt in these languages must hold a character of the script.
-SCRIPTS = {
-    "ja": re.compile(r"[\u3040-\u30ff\u3400-\u9fff]"),
-    "zh": re.compile(r"[\u3400-\u9fff]"),
-    "hi": re.compile(r"[\u0900-\u097f]"),
-}
+KANA = re.compile(r"[\u3040-\u30ff]")
+CJK = re.compile(r"[\u3400-\u9fff]")
+DEVANAGARI = re.compile(r"[\u0900-\u097f]")
+UNSPACED = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\u0900-\u097f]")
 
 
 @dataclass(frozen=True)
@@ -104,14 +102,16 @@ def _ascii_digits(text: str) -> str:
     )
 
 
+def _joins_word(char: str) -> bool:
+    return char.isalnum() and not UNSPACED.match(char)
+
+
 def _has_word(text: str, haystack: str) -> bool:
-    # Only ASCII letters and digits bound a word: "M" is not in "male", but is in "Mの".
-    return bool(
-        re.search(
-            rf"(?<![A-Za-z0-9]){re.escape(text)}(?![A-Za-z0-9])",
-            haystack,
-            re.IGNORECASE,
-        )
+    # Unspaced scripts bound a word: "M" is not in "Männer", but is in "Mの".
+    return any(
+        not (match.start() and _joins_word(haystack[match.start() - 1]))
+        and not (match.end() < len(haystack) and _joins_word(haystack[match.end()]))
+        for match in re.finditer(re.escape(text), haystack, re.IGNORECASE)
     )
 
 
@@ -136,8 +136,16 @@ def _untranslated(english: str, translation: str) -> bool:
 
 
 def _in_script(language: str, translation: str) -> bool:
-    script = SCRIPTS.get(language)
-    return script is None or bool(script.search(translation))
+    """Whether a ja, zh or hi prompt is mostly in its own script, kana-wise right."""
+    own = {"ja": (KANA, CJK), "zh": (CJK,), "hi": (DEVANAGARI,)}.get(language)
+    if own is None:
+        return True
+    letters = [char for char in translation if char.isalpha()]
+    kana = sum(1 for char in letters if KANA.match(char))
+    if (language == "ja" and not kana) or (language == "zh" and kana):
+        return False
+    mine = sum(1 for char in letters if any(script.match(char) for script in own))
+    return mine * 2 > len(letters)
 
 
 def _keeps_identifiers(english: str, translation: str, query: str) -> bool:
@@ -170,13 +178,14 @@ def join_translations(
     returned: defaultdict[str, set[str]] = defaultdict(set)
     for row in translated:
         example = by_id.get(row["row_id"])
+        if example is None:
+            dropped[row.get("language", ""), "unknown_row"] += 1
+            continue
         language = row["language"]
         prompt = row["prompt"]
-        if example is not None and language in languages:
+        if language in languages:
             returned[language].add(row["row_id"])
-        if example is None:
-            dropped[language, "unknown_row"] += 1
-        elif language not in languages:
+        if language not in languages:
             dropped[language, "unknown_language"] += 1
         elif (row["row_id"], language) in seen:
             dropped[language, "duplicate"] += 1

@@ -71,7 +71,7 @@ uv run sqlpilot-data join --rows picked.jsonl --translated translated.jsonl --ou
 uv run sqlpilot-data export --spider SPIDER_DIR --rows picked.jsonl --joined joined.jsonl --out-dir export
 ```
 
-`filter` fails if a train database is in any `--test-set`, then drops rows whose gold SQL errors, returns no row or runs over 5 seconds, and prints the counts. `select` samples across database and Spider hardness. `job` writes the upload (`row_id`, `prompt`) and `job.params.json`. `join` reads translated rows with `row_id`, `language` and `prompt`, and drops rows that lose a gold SQL literal or a code-like identifier from the English question. `export` writes `train.jsonl` and an `audit-LANG.jsonl` of 100 rows per language.
+`filter` needs at least one `--test-set NAME=PATH`, and each name may be used once. It fails if a train database is in any test set. It drops rows whose gold SQL errors, returns no row, returns only NULL or runs over 5 seconds, and prints the counts. `select` samples across database and Spider hardness. `job` writes the upload (`row_id`, `prompt`) and `job.params.json`. `join` reads translated rows with `row_id`, `language` and `prompt`. It drops a row that is empty, unchanged or in the wrong script for ja, zh or hi. It also drops a row that loses a gold SQL literal or a code-like identifier from the English question. It prints a table with kept, missing and dropped rows per language. `export` writes `train.jsonl` and an `audit-LANG.jsonl` of 100 rows per language.
 
 ## Licence
 

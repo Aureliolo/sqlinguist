@@ -108,19 +108,30 @@ def test_a_translated_identifier_is_dropped() -> None:
     assert len(kept) == 1
 
 
-def test_a_literal_is_a_word_not_a_fragment() -> None:
-    english = Example(
-        2, "shop", "List male students.", "SELECT * FROM s WHERE sex = 'M'", "easy"
-    )
+SEX = Example(
+    2, "shop", "Students with sex M?", "SELECT * FROM s WHERE sex = 'M'", "easy"
+)
+
+
+@pytest.mark.parametrize(
+    ("language", "prompt", "reason"),
+    [
+        ("ja", "Mの学生は何人ですか。", None),
+        ("ja", "性別 M の学生は何人ですか。", None),
+        ("de", "Wie viele Studenten haben Geschlecht M?", None),
+        ("de", "Wie viele Studenten sind Männer?", "literal_changed"),
+        ("fr", "Combien d'étudiants ont le sexe Mâle ?", "literal_changed"),
+        ("ja", "男子学生は何人ですか。", "literal_changed"),
+    ],
+)
+def test_a_literal_is_a_word_not_a_fragment(
+    language: str, prompt: str, reason: str | None
+) -> None:
     kept, dropped, _ = join_translations(
-        [english], [_row("q2", "ja", "男子学生を挙げてください。")], ("ja",)
+        [SEX], [_row("q2", language, prompt)], (language,)
     )
-    assert len(kept) == 1
-    assert not dropped
-    kept, dropped, _ = join_translations(
-        [english], [_row("q2", "ja", "M は男子学生を挙げてください。")], ("ja",)
-    )
-    assert len(kept) == 1
+    assert len(kept) == (reason is None)
+    assert dropped == ({(language, reason): 1} if reason is not None else {})
 
 
 @pytest.mark.parametrize(
@@ -155,6 +166,62 @@ def test_a_prompt_without_the_script_is_wrong_language(
     )
     assert not kept
     assert dropped == {(language, "wrong_language"): 1}
+
+
+@pytest.mark.parametrize(
+    ("language", "prompt"),
+    [
+        ("ja", "列出所有商品的名称。"),
+        ("zh", "全ての商品の名前を挙げてください。"),
+        ("zh", "List the names of all items 的"),
+        ("ja", "List the names of all items の"),
+        ("ja", "List the names of all items 商品の"),
+    ],
+)
+def test_a_prompt_in_the_wrong_cjk_language_or_mostly_latin_is_dropped(
+    language: str, prompt: str
+) -> None:
+    english = Example(5, "shop", "List the items.", "SELECT 1", "easy")
+    kept, dropped, _ = join_translations(
+        [english], [_row("q5", language, prompt)], (language,)
+    )
+    assert not kept
+    assert dropped == {(language, "wrong_language"): 1}
+
+
+def test_a_row_with_an_unknown_id_is_skipped_before_its_other_fields_are_read() -> None:
+    kept, dropped, _ = join_translations([DUTCH], [{"row_id": "q99"}], LANGUAGES)
+    assert not kept
+    assert sum(dropped.values()) == 1
+    assert next(iter(dropped))[1] == "unknown_row"
+
+
+def test_the_join_table_lists_rows_of_unlisted_languages_as_other(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rows, translated = tmp_path / "rows.jsonl", tmp_path / "translated.jsonl"
+    write_examples(rows, [DUTCH])
+    _ = translated.write_text(
+        "".join(
+            json.dumps(row) + "\n"
+            for row in (_row("q7", "xx", "Dutch 5"), _row("q99", "xx", "Dutch 5"))
+        ),
+        encoding="utf-8",
+    )
+    main([
+        "join",
+        "--rows",
+        str(rows),
+        "--translated",
+        str(translated),
+        "--languages",
+        "de",
+        "--out",
+        str(tmp_path / "joined.jsonl"),
+    ])
+    assert 'other {"xx/unknown_language": 1, "xx/unknown_row": 1}' in (
+        capsys.readouterr().out
+    )
 
 
 def test_drops_are_counted_per_language_and_missing_rows_are_counted() -> None:

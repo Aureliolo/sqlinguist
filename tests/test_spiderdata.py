@@ -201,11 +201,25 @@ def test_the_filter_command_reports_the_test_sets_it_checked(
     assert [row.question for row in read_examples(out)] == ["q0"]
 
 
-@pytest.mark.parametrize("arguments", [[], ["--test-set", "dev.json"]])
-def test_the_filter_command_needs_a_named_test_set(
-    spider: Path, tmp_path: Path, arguments: list[str]
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ([], "--test-set"),
+        (["--test-set", "dev.json"], "'dev.json' is not NAME=PATH"),
+        (
+            ["--test-set", "dev=a.json", "--test-set", "dev=b.json"],
+            "--test-set name given twice: dev",
+        ),
+    ],
+)
+def test_the_filter_command_needs_one_named_path_per_test_set(
+    spider: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+    message: str,
 ) -> None:
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as stopped:
         main([
             "filter",
             "--spider",
@@ -214,3 +228,5 @@ def test_the_filter_command_needs_a_named_test_set(
             str(tmp_path / "o"),
             *arguments,
         ])
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err

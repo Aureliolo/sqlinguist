@@ -115,10 +115,15 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
     match args.command:
         case "filter":
             rows = load_train(args.spider)
+            names = [name for name, _ in args.test_set]
+            repeated = sorted({name for name in names if names.count(name) > 1})
+            if repeated:
+                parser.error(f"--test-set name given twice: {', '.join(repeated)}")
             test_sets = {name: db_ids_of(path) for name, path in args.test_set}
             check_overlap(rows, test_sets)
             kept, dropped = execution_filter(rows, args.spider, args.timeout)
