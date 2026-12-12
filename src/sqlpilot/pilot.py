@@ -25,7 +25,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import sqlparse
 from sqlparse.exceptions import SQLParseError
@@ -191,10 +191,12 @@ class Generator:
         self, model_dir: Path | None = None, max_new_tokens: int = 2048
     ) -> None:
         super().__init__()
-        is_adapter = (
-            model_dir is not None and (model_dir / "adapter_config.json").exists()
+        adapter = (
+            model_dir
+            if model_dir and (model_dir / "adapter_config.json").exists()
+            else None
         )
-        model_id = str(model_dir) if model_dir and not is_adapter else MODEL_ID
+        model_id = str(model_dir) if model_dir and not adapter else MODEL_ID
         # Imported here so the local gate never needs torch or transformers.
         self._torch = importlib.import_module("torch")
         transformers = importlib.import_module("transformers")
@@ -204,13 +206,46 @@ class Generator:
         model = transformers.AutoModelForImageTextToText.from_pretrained(
             model_id, dtype=self._torch.float16
         )
-        if is_adapter:
+        if adapter:
             peft = importlib.import_module("peft")
-            model = peft.PeftModel.from_pretrained(
-                model, str(model_dir)
-            ).merge_and_unload()
+            wrapped = peft.PeftModel.from_pretrained(model, str(adapter))
+            self._check_adapter(adapter, wrapped)
+            model = wrapped.merge_and_unload()
         self._model = model.to("cuda").eval()
         self._max_new_tokens = max_new_tokens
+
+    @staticmethod
+    def _check_adapter(model_dir: Path, wrapped: Any) -> None:  # ruff: ignore[any-type] - peft model is untyped
+        """Refuse an adapter for another base or whose weights did not all load.
+
+        PEFT only warns on unmatched keys and leaves them at zero, so a merge would
+        silently score the base model.
+        """
+        config = json.loads((model_dir / "adapter_config.json").read_text("utf-8"))
+        base = config.get("base_model_name_or_path")
+        if base is not None and base != MODEL_ID:
+            msg = f"adapter was trained on {base}, not {MODEL_ID}"
+            raise ValueError(msg)
+        weights = model_dir / "adapter_model.safetensors"
+        if not weights.exists():
+            return
+        safetensors = importlib.import_module("safetensors")
+        with safetensors.safe_open(str(weights), framework="pt") as stored:
+            saved = list(stored.keys())
+        loaded = set(wrapped.state_dict())
+        missing = [
+            key
+            for key in saved
+            if re.sub(
+                r"\.(lora_[AB]|lora_embedding_[AB])\.weight$",
+                r".\1.default.weight",
+                key,
+            )
+            not in loaded
+        ]
+        if missing:
+            msg = f"{len(missing)} adapter weights match no base weight: {missing[0]}"
+            raise ValueError(msg)
 
     def __call__(self, prompts: list[str]) -> list[str]:
         texts = [
@@ -320,6 +355,21 @@ def run(
             file.writelines(lines)
 
 
+def check_paths(model: Path | None, resume: Path | None, extra: list[str]) -> None:
+    """Fail before any download when an input path is missing or malformed."""
+    bad = [x for x in extra if "=" not in x]
+    if bad:
+        msg = f"--extra needs LANG=FILE, got {bad[0]}"
+        raise ValueError(msg)
+    wanted = [model, resume, *(Path(x.partition("=")[2]) for x in extra)]
+    for path in wanted:
+        if path is not None and not path.exists():
+            root = Path("/kaggle/input")
+            seen = sorted(str(p) for p in root.glob("*/*")) if root.exists() else []
+            msg = f"{path} does not exist. Under /kaggle/input: {seen}"
+            raise FileNotFoundError(msg)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("--batch-size", type=int, default=16)
@@ -339,6 +389,7 @@ def main(argv: list[str] | None = None) -> None:
         "--data", type=Path, default=Path(tempfile.gettempdir()) / "multispider"
     )
     args = parser.parse_args(argv)
+    check_paths(args.model, args.resume, args.extra)
     local = {k: Path(v) for k, _, v in (x.partition("=") for x in args.extra)}
     languages = (*args.languages, *(x for x in local if x not in args.languages))
     questions = load_questions(args.data, languages, local)

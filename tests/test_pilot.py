@@ -504,10 +504,33 @@ def test_a_local_language_that_does_not_line_up_is_refused(
         _ = load_questions(tmp_path, ("en", "it"), {"it": local})
 
 
+class Stored:
+    def __init__(self, keys: tuple[str, ...]) -> None:
+        super().__init__()
+        self._keys = keys
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def keys(self) -> list[str]:
+        return list(self._keys)
+
+
 def fake_modules(
-    monkeypatch: pytest.MonkeyPatch, adapter_calls: list[str], source: list[str]
+    monkeypatch: pytest.MonkeyPatch,
+    adapter_calls: list[str],
+    source: list[str],
+    saved: tuple[str, ...] = (),
+    loaded: tuple[str, ...] = (),
 ) -> None:
     class Model:
+        @staticmethod
+        def state_dict() -> dict[str, int]:
+            return dict.fromkeys(loaded, 0)
+
         def to(self, _device: str) -> Model:
             return self
 
@@ -530,6 +553,9 @@ def fake_modules(
         adapter_calls.append(name)
         return Model()
 
+    def safe_open(_path: str, **_kwargs: object) -> Stored:
+        return Stored(saved)
+
     modules = {
         "torch": types.SimpleNamespace(float16="float16"),
         "transformers": types.SimpleNamespace(
@@ -538,6 +564,7 @@ def fake_modules(
                 from_pretrained=load_model
             ),
         ),
+        "safetensors": types.SimpleNamespace(safe_open=safe_open),
         "peft": types.SimpleNamespace(
             PeftModel=types.SimpleNamespace(from_pretrained=load_adapter)
         ),
@@ -555,6 +582,59 @@ def test_an_adapter_directory_is_merged_onto_the_base_model(
     _ = Generator(tmp_path)
     assert source == [MODEL_ID]
     assert calls == [str(tmp_path), "merged"]
+
+
+def adapter_dir(path: Path, base: str = MODEL_ID) -> None:
+    _ = (path / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": base}), encoding="utf-8"
+    )
+    _ = (path / "adapter_model.safetensors").write_bytes(b"")
+
+
+def test_an_adapter_whose_weights_match_nothing_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    adapter_dir(tmp_path)
+    key = "base_model.model.model.layers.0.q.lora_A.weight"
+    fake_modules(monkeypatch, [], [], (key,), ("other.lora_A.default.weight",))
+    with pytest.raises(ValueError, match="match no base weight"):
+        _ = Generator(tmp_path)
+
+
+def test_an_adapter_whose_weights_all_load_is_merged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    adapter_dir(tmp_path)
+    key = "base_model.model.model.layers.0.q.lora_A.weight"
+    calls: list[str] = []
+    fake_modules(
+        monkeypatch,
+        calls,
+        [],
+        (key,),
+        ("base_model.model.model.layers.0.q.lora_A.default.weight",),
+    )
+    _ = Generator(tmp_path)
+    assert calls[-1] == "merged"
+
+
+def test_an_adapter_for_another_base_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    adapter_dir(tmp_path, "other/base")
+    fake_modules(monkeypatch, [], [])
+    with pytest.raises(ValueError, match="not Qwen"):
+        _ = Generator(tmp_path)
+
+
+def test_a_missing_model_or_malformed_extra_fails_before_any_download(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(FileNotFoundError, match="does not exist"):
+        main(["--model", str(tmp_path / "nope"), "--data", str(tmp_path / "d")])
+    with pytest.raises(ValueError, match="LANG=FILE"):
+        main(["--extra", "/some/dev_it.json", "--data", str(tmp_path / "d")])
+    assert not (tmp_path / "d").exists()
 
 
 def test_a_full_model_directory_is_loaded_as_it_is(
@@ -577,6 +657,9 @@ def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
     target.parent.mkdir(parents=True)
     _ = target.write_bytes(db.read_bytes())
     started: list[Path | None] = []
+    (tmp_path / "tuned-a").mkdir()
+    (tmp_path / "tuned-b").mkdir()
+    (tmp_path / "other").mkdir()
 
     def fake_generator(model: Path | None) -> Callable[[list[str]], list[str]]:
         started.append(model)
@@ -603,7 +686,7 @@ def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
         "--languages",
         "en",
         "--model",
-        "tuned-b",
+        str(tmp_path / "tuned-b"),
         "--resume",
         str(partial),
     ]
@@ -616,7 +699,7 @@ def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
             "--languages",
             "en",
             "--model",
-            "other",
+            str(tmp_path / "other"),
             "--resume",
             str(partial),
         ])
