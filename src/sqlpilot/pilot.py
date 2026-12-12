@@ -1,6 +1,10 @@
 """Pilot run of base Qwen3.5-4B on MultiSpider dev, written for a Kaggle T4 notebook.
 
-Prompt, schema text and extraction follow a public Qwen3.5 Spider benchmark.
+Matches a public Qwen3.5 Spider benchmark in the system prompt, the user template
+and the schema text (identical for all 20 Spider dev databases). MultiSpider dev_en is
+identical to the benchmark's 1,034 validation questions, with the same gold SQL and
+db_id. It differs in the extraction, which keeps the first statement, and in batched
+FP16 decoding.
 
 Usage: python pilot.py [--batch-size N] [--output DIR]
 It appends to DIR/predictions.jsonl after every batch and resumes from that file.
@@ -28,6 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 QUOTES = {"'": "'", '"': '"', "`": "`", "[": "]"}
+FENCE_TAGS = "sql|sqlite|sqlite3|mysql|postgresql|postgres|pgsql|plsql|tsql"
 LANGUAGES = ("en", "de", "fr", "ja", "zh")
 MODEL_ID = "Qwen/Qwen3.5-4B"
 DOWNLOAD_TIMEOUT_SECONDS = 60
@@ -142,7 +147,7 @@ def _first_statement(sql: str) -> str:
 def extract_sql(output: str) -> str:
     """Take the last fenced block, drop comments and cut at the first statement end."""
     blocks = re.findall(
-        r"```(?:[\w+-]+[ \t]*\r?\n|sql\b)?\s*(.*?)```",
+        rf"```(?:(?:{FENCE_TAGS})[ \t]*\r?\n|sql\b)?\s*(.*?)```",
         output,
         re.DOTALL | re.IGNORECASE,
     )
@@ -194,6 +199,10 @@ class Generator:
                     **batch, max_new_tokens=self._max_new_tokens, do_sample=False
                 )
         except self._torch.cuda.OutOfMemoryError as error:
+            raise GenerationOutOfMemoryError from error
+        except RuntimeError as error:
+            if "CUBLAS_STATUS_ALLOC_FAILED" not in str(error):
+                raise
             raise GenerationOutOfMemoryError from error
         new_tokens = generated[:, batch["input_ids"].shape[1] :]
         return self._tokenizer.batch_decode(new_tokens, skip_special_tokens=True)
@@ -252,8 +261,7 @@ def run(
                 "language": q.language,
                 "prediction": prediction,
                 "gold": q.gold,
-                "correct": text is not None
-                and execution_match(q.db_path, prediction, q.gold),
+                "correct": execution_match(q.db_path, prediction, q.gold),
                 "seconds": per_question,
                 "batch_size": batch_size,
             }

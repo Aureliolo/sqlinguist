@@ -81,6 +81,10 @@ def test_the_prompt_has_the_schema_a_empty_hint_and_the_question() -> None:
         ("```sqlite\nSELECT 1\n```", "SELECT 1"),
         ("```\nSELECT 1\n```", "SELECT 1"),
         ("```sql SELECT 1```", "SELECT 1"),
+        ("```SELECT\nname FROM t```", "SELECT name FROM t"),
+        ("```postgresql\nSELECT 1```", "SELECT 1"),
+        ("```sql\nSELECT [a;b] FROM t; SELECT 2```", "SELECT [a;b] FROM t"),
+        ("```sql\nSELECT `a;b` FROM t; SELECT 2```", "SELECT `a;b` FROM t"),
         ("```sql\nSELECT 'x;y'; SELECT 2\n```", "SELECT 'x;y'"),
         ('```sql\nSELECT "a;b" FROM t;\n```', 'SELECT "a;b" FROM t'),
         ("SELECT 1", ""),
@@ -177,6 +181,18 @@ def test_a_batch_that_runs_out_of_memory_is_split_and_every_question_is_answered
     assert all(r["correct"] and "error" not in r for r in rows)
 
 
+def test_the_gold_query_still_runs_for_a_question_that_ran_out_of_memory(
+    tmp_path: Path, db: Path
+) -> None:
+    broken = [Question(0, "en", db, "question 0", "SELECT nope FROM nowhere")]
+
+    def fails(_prompts: list[str]) -> list[str]:
+        raise GenerationOutOfMemoryError
+
+    with pytest.raises(ValueError, match="gold query failed"):
+        run(broken, fails, tmp_path / "predictions.jsonl", batch_size=1)
+
+
 def test_a_question_that_always_runs_out_of_memory_is_wrong_and_the_run_goes_on(
     tmp_path: Path, db: Path
 ) -> None:
@@ -258,8 +274,12 @@ class FakeBatch(dict[str, Any]):
         return self
 
 
+@pytest.mark.parametrize(
+    "error",
+    [FakeOutOfMemoryError(), RuntimeError("CUBLAS_STATUS_ALLOC_FAILED when calling")],
+)
 def test_a_torch_out_of_memory_becomes_a_generation_out_of_memory(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
     torch = types.SimpleNamespace(
         float16="float16",
@@ -275,7 +295,7 @@ def test_a_torch_out_of_memory_becomes_a_generation_out_of_memory(
             return self
 
         def generate(self, **_kwargs: object) -> None:
-            raise FakeOutOfMemoryError
+            raise error
 
     class Tokenizer:
         def apply_chat_template(self, *_args: object, **_kwargs: object) -> str:

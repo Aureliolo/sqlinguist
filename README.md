@@ -4,17 +4,17 @@ Measurement pilot for a multilingual text-to-SQL model. It runs base Qwen3.5-4B 
 MultiSpider dev (the `with_English_value` variant, built on Spider's SQLite databases) and reports
 execution accuracy per language and seconds per question on a Kaggle T4.
 
-The prompt, schema text, SQL extraction and scoring follow a public Qwen3.5 Spider benchmark, so the
+The system prompt, user template and schema text match a public Qwen3.5 Spider benchmark, so the
 English score can be checked against it (the benchmark reports 77.08 on the Spider dev set).
 Scoring follows the execution check of Spider's test-suite-sql-eval, on the original database only.
 
 Where the pilot still differs from the benchmark:
 
-- The questions are MultiSpider's English file, not Spider's own. The two sets are the same 1,034
-  dev questions, but the wording can differ.
-- The schema text is read from each database's `sqlite_master`. It was compared with the
-  benchmark's `schema_raw` field for all 20 Spider dev databases and is identical, including
-  `sqlite_sequence` where a database has one. The benchmark's notebook itself was not read.
+- The questions are MultiSpider's English file. It is identical to the benchmark's 1,034
+  validation questions, with the same gold SQL and db_id.
+- The schema text is read from each database's `sqlite_master`. It is identical to the
+  benchmark's `schema_raw` for all 20 Spider dev databases, including `sqlite_sequence` where a
+  database has one.
 - Extraction cuts at the first statement end outside string literals and strips comments. The
   benchmark only collapses whitespace and strips a trailing semicolon, so a reply with two
   statements is scored on its first here and as a whole there.
