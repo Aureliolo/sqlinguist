@@ -1,0 +1,117 @@
+"""Command line for the training data build: filter, select, job, join, export.
+
+Usage: sqlpilot-data filter|select|job|join|export --help
+Every path is an argument. Nothing here calls the network.
+"""
+
+import argparse
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+from sqlpilot.spiderdata import (
+    QUERY_TIMEOUT_SECONDS,
+    check_overlap,
+    db_ids_of,
+    execution_filter,
+    load_train,
+    read_examples,
+    read_jsonl,
+    select,
+    write_examples,
+    write_jsonl,
+)
+from sqlpilot.translation import (
+    LANGUAGES,
+    Translated,
+    export_train,
+    join_translations,
+    write_job,
+)
+
+
+def _report(counts: dict[str, object]) -> None:
+    print(json.dumps(counts))  # ruff: ignore[print] - the command's output
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    filtering = commands.add_parser(
+        "filter", help="keep Spider train rows whose gold SQL runs"
+    )
+    _ = filtering.add_argument("--spider", type=Path, required=True)
+    _ = filtering.add_argument("--out", type=Path, required=True)
+    _ = filtering.add_argument(
+        "--test-set",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="a JSON list with db_id per item, repeat for each test set",
+    )
+    _ = filtering.add_argument("--timeout", type=float, default=QUERY_TIMEOUT_SECONDS)
+
+    selecting = commands.add_parser("select", help="pick a stratified sample")
+    _ = selecting.add_argument("--rows", type=Path, required=True)
+    _ = selecting.add_argument("--out", type=Path, required=True)
+    _ = selecting.add_argument("--count", type=int, default=2500)
+    _ = selecting.add_argument("--seed", type=int, default=0)
+
+    job = commands.add_parser(
+        "job", help="write the translation upload and its parameters"
+    )
+    _ = job.add_argument("--rows", type=Path, required=True)
+    _ = job.add_argument("--out", type=Path, required=True)
+    _ = job.add_argument("--languages", nargs="+", default=list(LANGUAGES))
+
+    joining = commands.add_parser("join", help="join translations back and check them")
+    _ = joining.add_argument("--rows", type=Path, required=True)
+    _ = joining.add_argument("--translated", type=Path, required=True)
+    _ = joining.add_argument("--out", type=Path, required=True)
+    _ = joining.add_argument("--languages", nargs="+", default=list(LANGUAGES))
+
+    exporting = commands.add_parser(
+        "export", help="write train.jsonl and the audit samples"
+    )
+    _ = exporting.add_argument("--spider", type=Path, required=True)
+    _ = exporting.add_argument("--rows", type=Path, required=True)
+    _ = exporting.add_argument("--joined", type=Path, required=True)
+    _ = exporting.add_argument("--out-dir", type=Path, required=True)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _parser().parse_args(argv)
+    match args.command:
+        case "filter":
+            rows = load_train(args.spider)
+            test_sets = {
+                name: db_ids_of(Path(path))
+                for name, _, path in (item.partition("=") for item in args.test_set)
+            }
+            check_overlap(rows, test_sets)
+            kept, dropped = execution_filter(rows, args.spider, args.timeout)
+            write_examples(args.out, kept)
+            _report({"loaded": len(rows), "kept": len(kept), "dropped": dropped})
+        case "select":
+            picked = select(read_examples(args.rows), args.count, args.seed)
+            write_examples(args.out, picked)
+            _report({"selected": len(picked)})
+        case "job":
+            write_job(read_examples(args.rows), args.out, tuple(args.languages))
+        case "join":
+            joined, dropped = join_translations(
+                read_examples(args.rows),
+                read_jsonl(args.translated),
+                tuple(args.languages),
+            )
+            write_jsonl(args.out, (asdict(row) for row in joined))
+            _report({"kept": len(joined), "dropped": dropped})
+        case _:
+            export_train(
+                read_examples(args.rows),
+                [Translated(**row) for row in read_jsonl(args.joined)],
+                args.spider,
+                args.out_dir,
+            )

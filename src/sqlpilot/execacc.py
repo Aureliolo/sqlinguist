@@ -42,7 +42,7 @@ def _normalise(sql: str) -> str:
     )
 
 
-def _run(db_path: Path, sql: str, timeout: float) -> list[Row] | None:
+def run_query(db_path: Path, sql: str, timeout: float) -> list[Row] | None:
     # Read-only, so a predicted DELETE or DROP cannot damage the shared database.
     connection = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
     connection.text_factory = _decode
@@ -107,7 +107,7 @@ def execution_match(
     exceeds the timeout is wrong. A gold query that fails raises ValueError.
     """
     gold_sql = _normalise(gold)
-    gold_rows = _run(db_path, gold_sql, timeout)
+    gold_rows = run_query(db_path, gold_sql, timeout)
     if gold_rows is None:
         msg = f"gold query failed: {gold}"
         raise ValueError(msg)
@@ -118,7 +118,7 @@ def execution_match(
         predicted_sql = _normalise(predicted)
     except SQLParseError:
         return False
-    predicted_rows = _run(db_path, predicted_sql, timeout)
+    predicted_rows = run_query(db_path, predicted_sql, timeout)
     if predicted_rows is None:
         return False
     return _same_result(

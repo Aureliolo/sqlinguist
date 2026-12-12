@@ -59,6 +59,20 @@ This prints accuracy per language with a paired bootstrap 95% interval over ques
 English, and the median seconds per question. Seconds are the batch time divided by the batch size, including any failed attempts before a split, and the median covers the same questions as accuracy. The last column counts questions scored wrong because they ran out of GPU memory even alone.
 `--compare` adds an exact McNemar test per language against a second predictions file.
 
+## Build the training data
+
+`sqlpilot-data` builds the translated Spider train set. Every path is an argument and nothing calls the network.
+
+```
+uv run sqlpilot-data filter --spider SPIDER_DIR --out filtered.jsonl --test-set NAME=dev.json
+uv run sqlpilot-data select --rows filtered.jsonl --out picked.jsonl --count 2500 --seed 0
+uv run sqlpilot-data job --rows picked.jsonl --out job.jsonl
+uv run sqlpilot-data join --rows picked.jsonl --translated translated.jsonl --out joined.jsonl
+uv run sqlpilot-data export --spider SPIDER_DIR --rows picked.jsonl --joined joined.jsonl --out-dir export
+```
+
+`filter` fails if a train database is in any `--test-set`, then drops rows whose gold SQL errors, returns no row or runs over 5 seconds, and prints the counts. `select` samples across database and Spider hardness. `job` writes the upload (`row_id`, `prompt`) and `job.params.json`. `join` reads translated rows with `row_id`, `language` and `prompt`, and drops rows that lose a gold SQL literal or a code-like identifier from the English question. `export` writes `train.jsonl` and an `audit-LANG.jsonl` of 100 rows per language.
+
 ## Licence
 
 Code is MIT. MultiSpider is distributed under a Creative Commons licence (the dataset card says

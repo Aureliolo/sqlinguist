@@ -11,6 +11,7 @@ dependencies = ["sqlparse>=0.6.1"]
 [project.scripts]
 pilot-summary = "sqlpilot.summary:main"
 pilot-kaggle = "sqlpilot.kaggle_cli:main"
+sqlpilot-data = "sqlpilot.data_cli:main"
 
 [dependency-groups]
 dev = [
@@ -82,7 +83,10 @@ all = "error"
 
 [tool.vulture]
 min_confidence = 60 # the lowest level, so unused attributes and classes count too
-ignore_names = ["text_factory"] # sqlite3 reads this attribute, nothing here calls it
+ignore_names = [
+    "text_factory", # sqlite3 reads this attribute, nothing here calls it
+    "question_en", # only written out through asdict, for the audit files
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
