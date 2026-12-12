@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sqlpilot.summary import load, main, mcnemar, summarise
+from sqlpilot.summary import compare, load, main, mcnemar, summarise
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -128,3 +128,29 @@ def test_median_seconds_cover_the_same_questions_as_accuracy() -> None:
     rows = [*records(), *slow]
     summary = {row.language: row for row in summarise(rows)}
     assert summary["en"].median_seconds == pytest.approx(1.0)
+
+
+def test_compare_gives_the_paired_difference_with_its_interval_and_p() -> None:
+    base = [record(i, "en", correct=i < 20) for i in range(40)]
+    tuned = [record(i, "en", correct=i < 30) for i in range(40)]
+    (result,) = compare(base, tuned)
+    assert result.difference == pytest.approx(0.25)
+    assert result.interval[0] < 0.25 < result.interval[1]
+    assert result.interval[0] > 0
+    assert (result.test.only_first, result.test.only_second) == (0, 10)
+    assert result.test.p_value == pytest.approx(2 / 1024)
+
+
+def test_main_compare_prints_one_line_per_language(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = [tmp_path / "base.jsonl", tmp_path / "tuned.jsonl"]
+    for path, rows in zip(paths, (records(), records()[:40]), strict=True):
+        _ = path.write_text("".join(json.dumps(r) + "\n" for r in rows), "utf-8")
+    main(["--compare", *map(str, paths)])
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[0] for line in lines[2:]] == ["en"]
+    assert lines[2].endswith("0.0000") is False
+    assert lines[2].split()[-1] == "1.0000"
+    with pytest.raises(SystemExit):
+        main([])

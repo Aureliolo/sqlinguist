@@ -39,8 +39,18 @@ uv run pilot-kaggle push --user YOUR_KAGGLE_USER
 ```
 
 The kernel is private, uses a T4 GPU and has internet on. It downloads the model and the data, runs
-every dev question in each language (en, de, fr, ja, zh) and writes `predictions.jsonl`. It saves after every
+every dev question in each language and writes `predictions-NAME.jsonl`. NAME is `base`, or the name of the model folder. It saves after every
 batch and resumes from that file if it is run again in the same session.
+
+The default languages are en, de, fr, ja, zh, es, vi and pt. Portuguese comes from the Spider-pt dev file. Every language must line up with English by index, or the run stops.
+
+One run scores one model. Give a fine-tuned model as a Kaggle dataset. A folder with `adapter_config.json` is a LoRA adapter on Qwen3.5-4B. Any other folder is a full model. Paths are the ones the kernel sees under `/kaggle/input`:
+
+```
+uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOU/tuned --model /kaggle/input/tuned/adapter
+```
+
+`--languages en,de` sets the language list. `--extra it=/kaggle/input/ours/dev_it.json` adds a language from a dataset file in the Spider dev shape, and can be repeated. A Kaggle session stops after 12 hours. To continue a cut-off run, attach the partial file as a dataset and add `--resume /kaggle/input/partial/predictions-NAME.jsonl`. It must carry the same name, and finished questions are not repeated.
 
 Pull the output once the run has finished:
 
@@ -51,13 +61,13 @@ uv run pilot-kaggle pull --user YOUR_KAGGLE_USER --out out
 Summarise:
 
 ```
-uv run pilot-summary out/predictions.jsonl
-uv run pilot-summary out/predictions.jsonl --compare other/predictions.jsonl
+uv run pilot-summary out/predictions-base.jsonl
+uv run pilot-summary --compare out/predictions-base.jsonl out/predictions-tuned.jsonl
 ```
 
 This prints accuracy per language with a paired bootstrap 95% interval over question ids, the gap to
 English, and the median seconds per question. Seconds are the batch time divided by the batch size, including any failed attempts before a split, and the median covers the same questions as accuracy. The last column counts questions scored wrong because they ran out of GPU memory even alone.
-`--compare` adds an exact McNemar test per language against a second predictions file.
+`--compare` gives per language the tuned minus base accuracy with a paired bootstrap 95% interval, the questions only one model got right and an exact McNemar p.
 
 ## Build the training data
 

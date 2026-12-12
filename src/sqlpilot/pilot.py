@@ -6,14 +6,18 @@ identical to the benchmark's 1,034 validation questions, with the same gold SQL 
 db_id. It differs in the extraction, which keeps the first statement, and in batched
 FP16 decoding.
 
-Usage: python pilot.py [--batch-size N] [--output DIR]
-It appends to DIR/predictions.jsonl after every batch and resumes from that file.
+Usage: python pilot.py [--batch-size N] [--output DIR] [--model DIR] [--languages en,de]
+       [--extra LANG=FILE] [--resume FILE]
+It scores one model: the base model, a PEFT LoRA adapter directory or a full model
+directory. It appends to DIR/predictions-NAME.jsonl after every batch and resumes from
+that file, or from --resume, which must carry the same name.
 """
 
 import argparse
 import importlib
 import json
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -29,15 +33,18 @@ from sqlparse.exceptions import SQLParseError
 from sqlpilot.execacc import execution_match
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 QUOTES = {"'": "'", '"': '"', "`": "`", "[": "]"}
 FENCE_TAGS = "sql|sqlite|sqlite3|mysql|postgresql|postgres|pgsql|plsql|tsql"
-LANGUAGES = ("en", "de", "fr", "ja", "zh")
+LANGUAGES = ("en", "de", "fr", "ja", "zh", "es", "vi", "pt")
 MODEL_ID = "Qwen/Qwen3.5-4B"
 DOWNLOAD_TIMEOUT_SECONDS = 60
 DATASET_URL = (
     "https://huggingface.co/datasets/dreamerdeo/multispider/resolve/main/dataset/"
+)
+PORTUGUESE_URL = (
+    "https://huggingface.co/datasets/Marchanjo/spider-pt/resolve/main/dev.json"
 )
 SYSTEM_PROMPT = """
 You are an expert SQLite data analyst.
@@ -67,32 +74,42 @@ class Question:
     gold: str
 
 
-def fetch(relative: str, root: Path) -> Path:
+def fetch(relative: str, root: Path, url: str | None = None) -> Path:
     target = root / relative
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_name(target.name + ".part")
         with urllib.request.urlopen(  # ruff: ignore[suspicious-url-open-usage] - fixed https URL
-            DATASET_URL + relative, timeout=DOWNLOAD_TIMEOUT_SECONDS
+            url or DATASET_URL + relative, timeout=DOWNLOAD_TIMEOUT_SECONDS
         ) as response:
             _ = partial.write_bytes(response.read())
         _ = partial.replace(target)
     return target
 
 
+def dev_file(language: str, root: Path, local: Mapping[str, Path]) -> Path:
+    if language in local:
+        return local[language]
+    if language == "pt":
+        return fetch("spider-pt/dev.json", root, PORTUGUESE_URL)
+    return fetch(f"multispider/with_english_value/dev_{language}.json", root)
+
+
 def load_questions(
-    root: Path, languages: tuple[str, ...] = LANGUAGES
+    root: Path,
+    languages: tuple[str, ...] = LANGUAGES,
+    local: Mapping[str, Path] | None = None,
 ) -> list[Question]:
     """Read every question of every language, which must line up by index.
+
+    A language in local is read from that Spider dev-shaped file instead of the web.
 
     The paired comparison across languages needs the same database and gold query at
     each index, so a file that differs raises ValueError.
     """
     files = {
         language: json.loads(
-            fetch(
-                f"multispider/with_english_value/dev_{language}.json", root
-            ).read_text(encoding="utf-8")
+            dev_file(language, root, local or {}).read_text(encoding="utf-8")
         )
         for language in languages
     }
@@ -164,22 +181,35 @@ def extract_sql(output: str) -> str:
 
 
 class Generator:
-    """Greedy FP16 batch generation with thinking off. Needs torch and a GPU."""
+    """Greedy FP16 batch generation with thinking off. Needs torch and a GPU.
 
-    def __init__(self, model_id: str = MODEL_ID, max_new_tokens: int = 2048) -> None:
+    A model_dir holding adapter_config.json is a LoRA adapter on MODEL_ID, merged for
+    speed. Any other model_dir is a full model.
+    """
+
+    def __init__(
+        self, model_dir: Path | None = None, max_new_tokens: int = 2048
+    ) -> None:
         super().__init__()
+        is_adapter = (
+            model_dir is not None and (model_dir / "adapter_config.json").exists()
+        )
+        model_id = str(model_dir) if model_dir and not is_adapter else MODEL_ID
         # Imported here so the local gate never needs torch or transformers.
         self._torch = importlib.import_module("torch")
         transformers = importlib.import_module("transformers")
         self._tokenizer = transformers.AutoTokenizer.from_pretrained(
             model_id, padding_side="left"
         )
-        self._model = (
-            transformers.AutoModelForImageTextToText
-            .from_pretrained(model_id, dtype=self._torch.float16)
-            .to("cuda")
-            .eval()
+        model = transformers.AutoModelForImageTextToText.from_pretrained(
+            model_id, dtype=self._torch.float16
         )
+        if is_adapter:
+            peft = importlib.import_module("peft")
+            model = peft.PeftModel.from_pretrained(
+                model, str(model_dir)
+            ).merge_and_unload()
+        self._model = model.to("cuda").eval()
         self._max_new_tokens = max_new_tokens
 
     def __call__(self, prompts: list[str]) -> list[str]:
@@ -236,6 +266,22 @@ def generate_split(
     return merged, min(first_size, second_size)
 
 
+def finished(output: Path) -> set[tuple[str, int]]:
+    """Read the keys already written, dropping a last line cut off by a killed run."""
+    if not output.exists():
+        return set()
+    lines = output.read_text(encoding="utf-8").splitlines()
+    try:
+        _ = json.loads(lines[-1]) if lines else None
+    except json.JSONDecodeError:
+        _ = lines.pop()
+        _ = output.write_text(
+            "".join(f"{x}\n" for x in lines), encoding="utf-8", newline="\n"
+        )
+    rows = [json.loads(line) for line in lines]
+    return {(row["language"], row["id"]) for row in rows}
+
+
 def run(
     questions: list[Question],
     generate: Callable[[list[str]], list[str]],
@@ -243,11 +289,7 @@ def run(
     batch_size: int,
 ) -> None:
     """Generate and score in batches, appending each batch to the output file."""
-    done: set[tuple[str, int]] = set()
-    if output.exists():
-        for line in output.read_text(encoding="utf-8").splitlines():
-            row = json.loads(line)
-            done.add((row["language"], row["id"]))
+    done = finished(output)
     pending = [q for q in questions if (q.language, q.id) not in done]
     start = 0
     while start < len(pending):
@@ -281,19 +323,36 @@ def run(
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("--batch-size", type=int, default=16)
+    _ = parser.add_argument("--model", type=Path, help="adapter or full model dir")
+    _ = parser.add_argument(
+        "--languages", type=lambda x: tuple(x.split(",")), default=LANGUAGES
+    )
+    _ = parser.add_argument(
+        "--extra",
+        action="append",
+        default=[],
+        help="LANG=FILE, a local Spider dev file",
+    )
+    _ = parser.add_argument("--resume", type=Path, help="partial predictions file")
     _ = parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
     _ = parser.add_argument(
         "--data", type=Path, default=Path(tempfile.gettempdir()) / "multispider"
     )
     args = parser.parse_args(argv)
-    questions = load_questions(args.data)
+    local = {k: Path(v) for k, _, v in (x.partition("=") for x in args.extra)}
+    languages = (*args.languages, *(x for x in local if x not in args.languages))
+    questions = load_questions(args.data, languages, local)
     args.output.mkdir(parents=True, exist_ok=True)
-    run(
-        questions,
-        Generator(),
-        args.output / "predictions.jsonl",
-        args.batch_size,
+    output = (
+        args.output / f"predictions-{args.model.name if args.model else 'base'}.jsonl"
     )
+    if args.resume:
+        if args.resume.name != output.name:
+            msg = f"{args.resume.name} is not the predictions file of {output.name}"
+            raise ValueError(msg)
+        if not output.exists():
+            _ = shutil.copyfile(args.resume, output)
+    run(questions, Generator(args.model), output, args.batch_size)
 
 
 if __name__ == "__main__":

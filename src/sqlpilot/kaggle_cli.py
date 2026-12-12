@@ -1,6 +1,7 @@
 """Push the pilot as a Kaggle kernel on a T4 with internet, and pull its output.
 
-Usage: pilot-kaggle push --user NAME
+Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH] [--languages en,de]
+                         [--extra LANG=PATH] [--resume PATH]
        pilot-kaggle pull --user NAME --out DIR
 Needs KAGGLE_API_TOKEN in the environment.
 """
@@ -12,11 +13,16 @@ import sys
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 SLUG = "adaption-sql-pilot"
 SCRIPT = "pilot.py"
 # The console script from the same environment, so the right kaggle always runs.
 KAGGLE = str(Path(sys.executable).parent / "kaggle")
+MAIN_CALL = "    main()\n"
 IMPORT_LINE = "from sqlpilot.execacc import execution_match\n"
 
 
@@ -27,20 +33,30 @@ def preamble() -> str:
         "import subprocess\nimport sys\n\n"
         "subprocess.run(\n"
         '    [sys.executable, "-m", "pip", "install", "-q"]\n'
-        f'    + ["transformers==5.27.1", "sqlparse=={version("sqlparse")}"],\n'
+        '    + ["transformers==5.27.1", "peft==0.22.0",'
+        f' "sqlparse=={version("sqlparse")}"],\n'
         "    check=True,\n)\n\n"
     )
 
 
-def build_script() -> str:
-    """Join the pilot and its execution scorer, since a Kaggle script is one file."""
+def build_script(pilot_args: Sequence[str] = ()) -> str:
+    """Join the pilot and its execution scorer, since a Kaggle script is one file.
+
+    A kernel takes no command line, so pilot_args are written into the main call.
+    """
     package = Path(__file__).parent
     pilot = (package / "pilot.py").read_text(encoding="utf-8")
     scorer = (package / "execacc.py").read_text(encoding="utf-8")
-    return preamble() + pilot.replace(IMPORT_LINE, scorer + "\n")
+    script = pilot.replace(IMPORT_LINE, scorer + "\n")
+    return preamble() + script.replace(MAIN_CALL, f"    main({list(pilot_args)!r})\n")
 
 
-def stage(directory: Path, user: str) -> None:
+def stage(
+    directory: Path,
+    user: str,
+    datasets: Sequence[str] = (),
+    pilot_args: Sequence[str] = (),
+) -> None:
     metadata = {
         "id": f"{user}/{SLUG}",
         "title": SLUG.replace("-", " "),
@@ -50,8 +66,9 @@ def stage(directory: Path, user: str) -> None:
         "is_private": True,
         "enable_gpu": True,
         "enable_internet": True,
+        "dataset_sources": list(datasets),
     }
-    _ = (directory / SCRIPT).write_text(build_script(), encoding="utf-8")
+    _ = (directory / SCRIPT).write_text(build_script(pilot_args), encoding="utf-8")
     _ = (directory / "kernel-metadata.json").write_text(
         json.dumps(metadata, indent=2), encoding="utf-8"
     )
@@ -80,18 +97,36 @@ def pull_command(user: str, out: Path) -> list[str]:
     ]
 
 
+def pilot_args(args: argparse.Namespace) -> list[str]:
+    options: dict[str, str | None] = {
+        "--model": args.model,
+        "--languages": args.languages,
+        "--resume": args.resume,
+    }
+    given = [
+        x for key, value in options.items() if value is not None for x in (key, value)
+    ]
+    extra = cast("list[str]", args.extra)
+    return given + [x for value in extra for x in ("--extra", value)]
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     push = commands.add_parser("push")
     _ = push.add_argument("--user", required=True)
+    _ = push.add_argument("--dataset", action="append", default=[], help="USER/SLUG")
+    _ = push.add_argument("--model", help="kernel path of an adapter or model dir")
+    _ = push.add_argument("--languages")
+    _ = push.add_argument("--extra", action="append", default=[], help="LANG=PATH")
+    _ = push.add_argument("--resume", help="kernel path of a partial predictions file")
     pull = commands.add_parser("pull")
     _ = pull.add_argument("--user", required=True)
     _ = pull.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "push":
         with tempfile.TemporaryDirectory() as staging:
-            stage(Path(staging), args.user)
+            stage(Path(staging), args.user, args.dataset, pilot_args(args))
             _ = subprocess.run(push_command(Path(staging)), check=True)  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
     else:
         _ = subprocess.run(pull_command(args.user, args.out), check=True)  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell

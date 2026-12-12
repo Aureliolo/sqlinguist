@@ -1,5 +1,6 @@
 """Staging the kernel and building the Kaggle commands."""
 
+import argparse
 import json
 from importlib.metadata import version
 from typing import TYPE_CHECKING
@@ -7,6 +8,7 @@ from typing import TYPE_CHECKING
 from sqlpilot.kaggle_cli import (
     SLUG,
     build_script,
+    pilot_args,
     pull_command,
     push_command,
     stage,
@@ -53,3 +55,29 @@ def test_pull_downloads_the_kernel_output(tmp_path: Path) -> None:
     assert command[1:3] == ["kernels", "output"]
     assert f"someone/{SLUG}" in command
     assert command[command.index("-p") + 1] == str(tmp_path)
+
+
+def test_pilot_arguments_are_written_into_the_script_and_datasets_attached(
+    tmp_path: Path,
+) -> None:
+    args = ["--model", "/kaggle/input/tuned", "--languages", "en,it"]
+    stage(tmp_path, "someone", ["someone/tuned"], args)
+    script = (tmp_path / "pilot.py").read_text("utf-8")
+    assert f"    main({args!r})" in script
+    _ = compile(script, "pilot.py", "exec")
+    metadata = json.loads((tmp_path / "kernel-metadata.json").read_text("utf-8"))
+    assert metadata["dataset_sources"] == ["someone/tuned"]
+    assert metadata["enable_gpu"] is True
+    assert metadata["enable_internet"] is True
+
+
+def test_push_options_become_pilot_arguments() -> None:
+    parsed = argparse.Namespace(
+        model="/m", languages="en,it", resume="/r", extra=["it=/x", "hi=/y"]
+    )
+    assert pilot_args(parsed) == [
+        "--model", "/m", "--languages", "en,it", "--resume", "/r",
+        "--extra", "it=/x", "--extra", "hi=/y",
+    ]  # fmt: skip
+    empty = argparse.Namespace(model=None, languages=None, resume=None, extra=[])
+    assert pilot_args(empty) == []

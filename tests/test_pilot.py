@@ -11,18 +11,23 @@ from typing import TYPE_CHECKING, Any, Self
 import pytest
 
 from sqlpilot.pilot import (
+    MODEL_ID,
+    PORTUGUESE_URL,
     GenerationOutOfMemoryError,
     Generator,
     Question,
     build_prompt,
+    dev_file,
     extract_sql,
     fetch,
     load_questions,
+    main,
     run,
     schema_of,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -415,3 +420,203 @@ def test_a_download_has_a_timeout(
     assert fetch("a/b.json", tmp_path).read_bytes() == b"data"
     assert seen
     assert isinstance(seen[0], int | float)
+
+
+def test_a_run_cut_off_mid_line_resumes_from_the_last_whole_line(
+    tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "predictions.jsonl"
+    run(questions(db)[:2], lambda p: ["SELECT name FROM singer"] * len(p), out, 2)
+    with out.open("a", encoding="utf-8") as file:
+        _ = file.write('{"id": 2, "langu')
+    seen: list[int] = []
+
+    def finishes(prompts: list[str]) -> list[str]:
+        seen.append(len(prompts))
+        return ["SELECT name FROM singer"] * len(prompts)
+
+    run(questions(db), finishes, out, batch_size=8)
+    assert sum(seen) == 4
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 6
+
+
+def write_file(path: Path, items: list[tuple[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ = path.write_text(
+        json.dumps([{"db_id": d, "question": "q", "query": g} for d, g in items]),
+        encoding="utf-8",
+    )
+
+
+def test_portuguese_and_local_languages_are_read_beside_multispider_ones(
+    tmp_path: Path, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [("d", "SELECT 1")]
+    write_file(tmp_path / "multispider/with_english_value/dev_en.json", items)
+    write_file(tmp_path / "multispider/with_english_value/dev_es.json", items)
+    write_file(tmp_path / "spider-pt/dev.json", items)
+    local = tmp_path / "elsewhere/dev_it.json"
+    write_file(local, items)
+    target = tmp_path / "spider/database/d/d.sqlite"
+    target.parent.mkdir(parents=True)
+    _ = target.write_bytes(db.read_bytes())
+    monkeypatch.setattr("sqlpilot.pilot.urllib.request.urlopen", pytest.fail)
+    loaded = load_questions(tmp_path, ("en", "es", "pt", "it"), {"it": local})
+    assert [q.language for q in loaded] == ["en", "es", "pt", "it"]
+
+
+def test_the_portuguese_file_comes_from_its_own_dataset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    urls: list[str] = []
+
+    class Response:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        @staticmethod
+        def read() -> bytes:
+            return b"[]"
+
+    def urlopen(url: str, **_kwargs: object) -> Response:
+        urls.append(url)
+        return Response()
+
+    monkeypatch.setattr("sqlpilot.pilot.urllib.request.urlopen", urlopen)
+    _ = dev_file("pt", tmp_path, {})
+    assert urls == [PORTUGUESE_URL]
+    assert "Marchanjo/spider-pt" in PORTUGUESE_URL
+
+
+def test_a_local_language_that_does_not_line_up_is_refused(
+    tmp_path: Path, db: Path
+) -> None:
+    write_dev(tmp_path, "en", [("d", "SELECT 1")])
+    local = tmp_path / "dev_it.json"
+    write_file(local, [("d", "SELECT 2")])
+    target = tmp_path / "spider/database/d/d.sqlite"
+    target.parent.mkdir(parents=True)
+    _ = target.write_bytes(db.read_bytes())
+    with pytest.raises(ValueError, match="does not line up"):
+        _ = load_questions(tmp_path, ("en", "it"), {"it": local})
+
+
+def fake_modules(
+    monkeypatch: pytest.MonkeyPatch, adapter_calls: list[str], source: list[str]
+) -> None:
+    class Model:
+        def to(self, _device: str) -> Model:
+            return self
+
+        def eval(self) -> Model:
+            return self
+
+        @staticmethod
+        def merge_and_unload() -> Model:
+            adapter_calls.append("merged")
+            return Model()
+
+    def load_model(name: str, **_kwargs: object) -> Model:
+        source.append(name)
+        return Model()
+
+    def load_tokenizer(*_args: object, **_kwargs: object) -> object:
+        return object()
+
+    def load_adapter(_model: Model, name: str) -> Model:
+        adapter_calls.append(name)
+        return Model()
+
+    modules = {
+        "torch": types.SimpleNamespace(float16="float16"),
+        "transformers": types.SimpleNamespace(
+            AutoTokenizer=types.SimpleNamespace(from_pretrained=load_tokenizer),
+            AutoModelForImageTextToText=types.SimpleNamespace(
+                from_pretrained=load_model
+            ),
+        ),
+        "peft": types.SimpleNamespace(
+            PeftModel=types.SimpleNamespace(from_pretrained=load_adapter)
+        ),
+    }
+    monkeypatch.setattr("sqlpilot.pilot.importlib.import_module", modules.__getitem__)
+
+
+def test_an_adapter_directory_is_merged_onto_the_base_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _ = (tmp_path / "adapter_config.json").write_text("{}", encoding="utf-8")
+    calls: list[str] = []
+    source: list[str] = []
+    fake_modules(monkeypatch, calls, source)
+    _ = Generator(tmp_path)
+    assert source == [MODEL_ID]
+    assert calls == [str(tmp_path), "merged"]
+
+
+def test_a_full_model_directory_is_loaded_as_it_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _ = (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    calls: list[str] = []
+    source: list[str] = []
+    fake_modules(monkeypatch, calls, source)
+    _ = Generator(tmp_path)
+    assert source == [str(tmp_path)]
+    assert not calls
+
+
+def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    write_dev(tmp_path / "data", "en", [("d", "SELECT 1")])
+    target = tmp_path / "data/spider/database/d/d.sqlite"
+    target.parent.mkdir(parents=True)
+    _ = target.write_bytes(db.read_bytes())
+    started: list[Path | None] = []
+
+    def fake_generator(model: Path | None) -> Callable[[list[str]], list[str]]:
+        started.append(model)
+
+        def generate(prompts: list[str]) -> list[str]:
+            return ["SELECT 1"] * len(prompts)
+
+        return generate
+
+    monkeypatch.setattr("sqlpilot.pilot.Generator", fake_generator)
+    common = ["--data", str(tmp_path / "data"), "--output", str(tmp_path / "out")]
+    main([*common, "--languages", "en", "--model", str(tmp_path / "tuned-a")])
+    assert (tmp_path / "out/predictions-tuned-a.jsonl").exists()
+    assert started == [tmp_path / "tuned-a"]
+    main([*common, "--languages", "en"])
+    assert (tmp_path / "out/predictions-base.jsonl").exists()
+
+    partial = tmp_path / "in/predictions-tuned-b.jsonl"
+    partial.parent.mkdir()
+    row = {"id": 0, "language": "en", "prediction": "x", "gold": "g", "correct": False}
+    _ = partial.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    args = [
+        *common,
+        "--languages",
+        "en",
+        "--model",
+        "tuned-b",
+        "--resume",
+        str(partial),
+    ]
+    main(args)
+    kept = (tmp_path / "out/predictions-tuned-b.jsonl").read_text(encoding="utf-8")
+    assert kept.splitlines() == [json.dumps(row)]
+    with pytest.raises(ValueError, match="is not the predictions file"):
+        main([
+            *common,
+            "--languages",
+            "en",
+            "--model",
+            "other",
+            "--resume",
+            str(partial),
+        ])
