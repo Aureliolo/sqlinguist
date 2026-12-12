@@ -223,7 +223,11 @@ class Generator:
         """
         config = json.loads((model_dir / "adapter_config.json").read_text("utf-8"))
         base = config.get("base_model_name_or_path")
-        if base is not None and base != MODEL_ID:
+        if (
+            base is not None
+            and re.split(r"[\\/]+", base.rstrip("\\/"))[-1].lower()
+            != MODEL_ID.rsplit("/", maxsplit=1)[-1].lower()
+        ):
             msg = f"adapter was trained on {base}, not {MODEL_ID}"
             raise ValueError(msg)
         weights = model_dir / "adapter_model.safetensors"
@@ -236,11 +240,8 @@ class Generator:
         missing = [
             key
             for key in saved
-            if re.sub(
-                r"\.(lora_[AB]|lora_embedding_[AB])\.weight$",
-                r".\1.default.weight",
-                key,
-            )
+            if re.search(r"\.lora_[AB]\.weight$", key)
+            and re.sub(r"\.(lora_[AB])\.weight$", r".\1.default.weight", key)
             not in loaded
         ]
         if missing:
@@ -361,11 +362,20 @@ def check_paths(model: Path | None, resume: Path | None, extra: list[str]) -> No
     if bad:
         msg = f"--extra needs LANG=FILE, got {bad[0]}"
         raise ValueError(msg)
+    empty = [x for x in extra if not x.partition("=")[2]]
+    if empty:
+        msg = f"--extra needs LANG=FILE, got {empty[0]}"
+        raise ValueError(msg)
     wanted = [model, resume, *(Path(x.partition("=")[2]) for x in extra)]
     for path in wanted:
         if path is not None and not path.exists():
             root = Path("/kaggle/input")
-            seen = sorted(str(p) for p in root.glob("*/*")) if root.exists() else []
+            seen = (
+                sorted(str(p) for p in root.glob("*/*") if p.is_dir())
+                + sorted(str(p) for p in root.glob("*/*/*") if p.is_dir())
+                if root.exists()
+                else []
+            )
             msg = f"{path} does not exist. Under /kaggle/input: {seen}"
             raise FileNotFoundError(msg)
 

@@ -44,7 +44,7 @@ batch and resumes from that file if it is run again in the same session.
 
 The default languages are en, de, fr, ja, zh, es, vi and pt. Portuguese comes from the Spider-pt dev file. Every language must line up with English by index, or the run stops.
 
-One run scores one model. Give a fine-tuned model as a Kaggle dataset. A folder with `adapter_config.json` is a LoRA adapter on Qwen3.5-4B. Any other folder is a full model. Paths are the ones the kernel sees under `/kaggle/input`:
+One run scores one model. Give a fine-tuned model as a Kaggle dataset. A folder with `adapter_config.json` is a LoRA adapter on Qwen3.5-4B. Any other folder is a full model. Paths are the ones the kernel sees. The dataset is mounted under `/kaggle/input`, possibly as `/kaggle/input/datasets/OWNER/SLUG`. The run stops at once with a listing of `/kaggle/input` when a path is wrong:
 
 ```
 uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOU/tuned --model /kaggle/input/tuned/adapter

@@ -6,6 +6,7 @@ import re
 import sqlite3
 import types
 from collections import UserDict
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
 import pytest
@@ -17,6 +18,7 @@ from sqlpilot.pilot import (
     Generator,
     Question,
     build_prompt,
+    check_paths,
     dev_file,
     extract_sql,
     fetch,
@@ -28,7 +30,6 @@ from sqlpilot.pilot import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 
 @pytest.fixture
@@ -635,6 +636,46 @@ def test_a_missing_model_or_malformed_extra_fails_before_any_download(
     with pytest.raises(ValueError, match="LANG=FILE"):
         main(["--extra", "/some/dev_it.json", "--data", str(tmp_path / "d")])
     assert not (tmp_path / "d").exists()
+
+
+def test_an_empty_extra_path_is_refused() -> None:
+    with pytest.raises(ValueError, match="LANG=FILE"):
+        check_paths(None, None, ["it="])
+
+
+def test_the_listing_of_a_missing_path_goes_three_levels_deep(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "datasets/owner/slug").mkdir(parents=True)
+    real = Path
+
+    def fake_path(*parts: str) -> Path:
+        return tmp_path if parts == ("/kaggle/input",) else real(*parts)
+
+    monkeypatch.setattr("sqlpilot.pilot.Path", fake_path)
+    with pytest.raises(FileNotFoundError, match="slug"):
+        check_paths(tmp_path / "nope", None, [])
+
+
+def test_a_local_path_of_the_same_base_is_accepted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    adapter_dir(tmp_path, "/kaggle/input/models/qwen/Qwen3.5-4B/")
+    fake_modules(monkeypatch, [], [])
+    _ = Generator(tmp_path)
+
+
+def test_extra_saved_tensors_do_not_refuse_an_adapter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    adapter_dir(tmp_path)
+    saved = (
+        "m.q.lora_A.weight",
+        "m.q.lora_magnitude_vector",
+        "m.embed.lora_embedding_A",
+    )
+    fake_modules(monkeypatch, [], [], saved, ("m.q.lora_A.default.weight",))
+    _ = Generator(tmp_path)
 
 
 def test_a_full_model_directory_is_loaded_as_it_is(
