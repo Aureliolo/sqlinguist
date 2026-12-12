@@ -11,6 +11,7 @@ from itertools import product
 from typing import TYPE_CHECKING, Protocol, cast
 
 import sqlparse
+from sqlparse.exceptions import SQLParseError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -110,7 +111,12 @@ def execution_match(
         raise ValueError(msg)
     if not predicted.strip():
         return False
-    predicted_rows = _run(db_path, _normalise(predicted), timeout)
+    # sqlparse refuses over-long input, which only a degenerate prediction produces.
+    try:
+        predicted_sql = _normalise(predicted)
+    except SQLParseError:
+        return False
+    predicted_rows = _run(db_path, predicted_sql, timeout)
     if predicted_rows is None:
         return False
     return _same_result(

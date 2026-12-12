@@ -56,7 +56,9 @@ def test_different_rows_do_not_match(db: Path) -> None:
 
 def test_duplicate_counts_matter(db: Path) -> None:
     assert not execution_match(
-        db, "SELECT age FROM singer LIMIT 2", "SELECT age FROM singer"
+        db,
+        "SELECT 30 UNION ALL SELECT 30 UNION ALL SELECT 20",
+        "SELECT age FROM singer",
     )
 
 
@@ -85,8 +87,13 @@ def test_a_prediction_that_runs_too_long_is_wrong(db: Path) -> None:
 
 
 def test_a_prediction_cannot_change_the_database(db: Path) -> None:
-    assert not execution_match(db, "DELETE FROM singer", "SELECT name FROM singer")
+    assert not execution_match(db, "DROP TABLE singer", "SELECT name FROM singer")
     assert execution_match(db, "SELECT name FROM singer", "SELECT name FROM singer")
+
+
+def test_a_prediction_too_long_to_parse_is_wrong(db: Path) -> None:
+    long = "SELECT age FROM singer WHERE " + "age = 1 OR " * 3000 + "age = 1"
+    assert not execution_match(db, long, "SELECT age FROM singer")
 
 
 def test_the_official_year_of_curdate_rewrite_is_applied(db: Path) -> None:

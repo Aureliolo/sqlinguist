@@ -79,6 +79,11 @@ def test_the_sql_is_extracted_from_the_model_output(output: str, sql: str) -> No
     assert extract_sql(output) == sql
 
 
+def test_an_output_too_long_to_parse_extracts_nothing() -> None:
+    output = "```sql\nSELECT a FROM t WHERE " + "a = 1 OR " * 3000 + "a = 1\n```"
+    assert not extract_sql(output)
+
+
 def test_a_run_writes_one_line_per_question_with_the_fields_needed(
     tmp_path: Path, db: Path
 ) -> None:

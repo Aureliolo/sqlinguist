@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import sqlparse
+from sqlparse.exceptions import SQLParseError
 
 from sqlpilot.execacc import execution_match
 
@@ -106,7 +107,10 @@ def extract_sql(output: str) -> str:
     blocks = re.findall(r"```(?:sql)?\s*(.*?)```", output, re.DOTALL | re.IGNORECASE)
     if not blocks:
         return ""
-    sql = str(sqlparse.format(blocks[-1], strip_comments=True))
+    try:
+        sql = str(sqlparse.format(blocks[-1], strip_comments=True))
+    except SQLParseError:
+        return ""
     return re.sub(r"\s+", " ", sql.split(";", maxsplit=1)[0]).strip()
 
 
