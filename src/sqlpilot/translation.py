@@ -22,7 +22,7 @@ from sqlpilot.pilot import SYSTEM_PROMPT, build_prompt, schema_of
 from sqlpilot.spiderdata import db_path, write_jsonl
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
     from pathlib import Path
 
     from sqlpilot.execacc import Token
@@ -244,7 +244,7 @@ def _content_fault(
 
 def join_translations(
     examples: Iterable[Example],
-    translated: Iterable[Mapping[str, str | None]],
+    translated: Sequence[Mapping[str, str | None]],
     languages: tuple[str, ...] = LANGUAGES,
 ) -> tuple[list[Translated], Counter[tuple[str, str]], Counter[str]]:
     """Join the Adaption download rows to their gold SQL and check them.

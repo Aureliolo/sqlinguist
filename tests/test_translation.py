@@ -479,6 +479,7 @@ def test_a_one_letter_value_or_a_repeat_stays_raw_but_a_digit_and_a_single_word_
         ("Who got a grade A in code 10018?", "grade = 'A' AND code = 10018"),
         ("Registries with code 'Electoral' or electoral?", "code = 'Electoral'"),
         ("Top 3 schools in Tax?", "n = 3 AND t = 'Tax'"),
+        ("Students with sex M?", "sex = 'M'"),
     ]
     examples = [
         Example(i, "shop", question, f"SELECT x WHERE {where}", "easy")
@@ -489,6 +490,7 @@ def test_a_one_letter_value_or_a_repeat_stays_raw_but_a_digit_and_a_single_word_
         "Who got a grade A in code [V1]?",
         "Registries with code 'Electoral' or electoral?",
         "Top [V2] schools in [V1]?",
+        "Students with sex M?",
     ]
 
 
