@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import types
+from collections import UserDict
 from typing import TYPE_CHECKING, Any, Self
 
 import pytest
@@ -29,9 +30,11 @@ if TYPE_CHECKING:
 def db(tmp_path: Path) -> Path:
     path = tmp_path / "db.sqlite"
     connection = sqlite3.connect(path)
-    connection.execute("CREATE TABLE singer (id INTEGER, name TEXT)")
-    connection.execute("CREATE TABLE concert (id INTEGER, singer_id INTEGER)")
-    connection.executemany("INSERT INTO singer VALUES (?, ?)", [(1, "Ann"), (2, "Bob")])
+    _ = connection.execute("CREATE TABLE singer (id INTEGER, name TEXT)")
+    _ = connection.execute("CREATE TABLE concert (id INTEGER, singer_id INTEGER)")
+    _ = connection.executemany(
+        "INSERT INTO singer VALUES (?, ?)", [(1, "Ann"), (2, "Bob")]
+    )
     connection.commit()
     connection.close()
     return path
@@ -50,11 +53,11 @@ def test_the_schema_is_the_create_statements_in_the_benchmark_layout(
 ) -> None:
     path = tmp_path / "crlf.sqlite"
     connection = sqlite3.connect(path)
-    connection.execute(
+    _ = connection.execute(
         "CREATE TABLE a (id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n x TEXT)"
     )
-    connection.execute("CREATE TABLE b (id INTEGER)")
-    connection.execute("INSERT INTO a (x) VALUES ('y')")
+    _ = connection.execute("CREATE TABLE b (id INTEGER)")
+    _ = connection.execute("INSERT INTO a (x) VALUES ('y')")
     connection.commit()
     connection.close()
     assert schema_of(path) == (
@@ -209,7 +212,7 @@ def test_a_question_that_always_runs_out_of_memory_is_wrong_and_the_run_goes_on(
     for r in rows:
         if r["id"] == 1:
             assert r["error"] == "oom"
-            assert r["prediction"] == ""
+            assert not r["prediction"]
             assert r["correct"] is False
         else:
             assert r["correct"] is True
@@ -222,15 +225,15 @@ def test_questions_are_read_from_the_dev_files_without_downloading_what_exists(
     for language in ("en", "de"):
         path = tmp_path / f"multispider/with_english_value/dev_{language}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(
-                [{"db_id": "d", "question": f"q-{language}", "query": "SELECT 1"}]
-            ),
+        _ = path.write_text(
+            json.dumps([
+                {"db_id": "d", "question": f"q-{language}", "query": "SELECT 1"}
+            ]),
             encoding="utf-8",
         )
     target = tmp_path / "spider/database/d/d.sqlite"
     target.parent.mkdir(parents=True)
-    target.write_bytes(db.read_bytes())
+    _ = target.write_bytes(db.read_bytes())
     loaded = load_questions(tmp_path, ("en", "de"))
     assert [(q.id, q.language, q.question, q.gold, q.db_path) for q in loaded] == [
         (0, "en", "q-en", "SELECT 1", target),
@@ -269,7 +272,7 @@ class FakeOutOfMemoryError(Exception):
     pass
 
 
-class FakeBatch(dict[str, Any]):
+class FakeBatch(UserDict[str, Any]):
     def to(self, _device: str) -> FakeBatch:
         return self
 
@@ -294,11 +297,13 @@ def test_a_torch_out_of_memory_becomes_a_generation_out_of_memory(
         def eval(self) -> Model:
             return self
 
-        def generate(self, **_kwargs: object) -> None:
+        @staticmethod
+        def generate(**_kwargs: object) -> None:
             raise error
 
     class Tokenizer:
-        def apply_chat_template(self, *_args: object, **_kwargs: object) -> str:
+        @staticmethod
+        def apply_chat_template(*_args: object, **_kwargs: object) -> str:
             return "text"
 
         def __call__(self, *_args: object, **_kwargs: object) -> FakeBatch:
@@ -317,7 +322,7 @@ def test_a_torch_out_of_memory_becomes_a_generation_out_of_memory(
     modules = {"torch": torch, "transformers": transformers}
     monkeypatch.setattr("sqlpilot.pilot.importlib.import_module", modules.__getitem__)
     with pytest.raises(GenerationOutOfMemoryError):
-        Generator()(["prompt"])
+        _ = Generator()(["prompt"])
 
 
 def test_later_batches_start_at_the_size_that_worked(tmp_path: Path, db: Path) -> None:
@@ -358,7 +363,7 @@ def test_one_prompt_that_fails_alone_keeps_the_batch_size(
 def write_dev(root: Path, language: str, items: list[tuple[str, str]]) -> None:
     path = root / f"multispider/with_english_value/dev_{language}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    _ = path.write_text(
         json.dumps([{"db_id": d, "question": "q", "query": g} for d, g in items]),
         encoding="utf-8",
     )
@@ -380,9 +385,9 @@ def test_language_files_that_do_not_line_up_are_refused(
     for db_id in ("d", "e"):
         target = tmp_path / f"spider/database/{db_id}/{db_id}.sqlite"
         target.parent.mkdir(parents=True)
-        target.write_bytes(db.read_bytes())
+        _ = target.write_bytes(db.read_bytes())
     with pytest.raises(ValueError, match="does not line up"):
-        load_questions(tmp_path, ("en", "de"))
+        _ = load_questions(tmp_path, ("en", "de"))
 
 
 def test_a_download_has_a_timeout(
@@ -397,7 +402,8 @@ def test_a_download_has_a_timeout(
         def __exit__(self, *_args: object) -> None:
             return None
 
-        def read(self) -> bytes:
+        @staticmethod
+        def read() -> bytes:
             return b"data"
 
     def urlopen(_url: str, **kwargs: object) -> Response:

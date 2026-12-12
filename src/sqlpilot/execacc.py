@@ -33,9 +33,9 @@ def _decode(raw: bytes) -> str:
 def _normalise(sql: str) -> str:
     # The official evaluation repairs split operators and drops DISTINCT first.
     sql = sql.replace("> =", ">=").replace("< =", "<=").replace("! =", "!=")
-    tokens = cast(
+    tokens: Iterator[_Token] = cast(  # sqlparse is untyped
         "Iterator[_Token]", sqlparse.parse(sql)[0].flatten()
-    )  # sqlparse is untyped
+    )
     sql = "".join(token.value for token in tokens if token.value.lower() != "distinct")
     return re.sub(
         r"YEAR\s*\(\s*CURDATE\s*\(\s*\)\s*\)\s*", "2020", sql, flags=re.IGNORECASE
@@ -49,9 +49,11 @@ def _run(db_path: Path, sql: str, timeout: float) -> list[Row] | None:
     deadline = time.monotonic() + timeout
     connection.set_progress_handler(lambda: time.monotonic() > deadline, PROGRESS_STEPS)
     try:
-        return connection.execute(sql).fetchall()
+        rows = cast("list[Row]", connection.execute(sql).fetchall())
     except sqlite3.Error:
         return None
+    else:
+        return rows
     finally:
         connection.close()
 

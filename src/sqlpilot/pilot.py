@@ -21,7 +21,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import sqlparse
 from sqlparse.exceptions import SQLParseError
@@ -72,11 +72,11 @@ def fetch(relative: str, root: Path) -> Path:
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_name(target.name + ".part")
-        with urllib.request.urlopen(  # noqa: S310 - fixed https URL
+        with urllib.request.urlopen(  # ruff: ignore[suspicious-url-open-usage] - fixed https URL
             DATASET_URL + relative, timeout=DOWNLOAD_TIMEOUT_SECONDS
         ) as response:
-            partial.write_bytes(response.read())
-        partial.replace(target)
+            _ = partial.write_bytes(response.read())
+        _ = partial.replace(target)
     return target
 
 
@@ -119,9 +119,12 @@ def load_questions(
 def schema_of(db_path: Path) -> str:
     connection = sqlite3.connect(db_path)
     try:
-        rows = connection.execute(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL"
-        ).fetchall()
+        rows = cast(
+            "list[tuple[str]]",
+            connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL"
+            ).fetchall(),
+        )
     finally:
         connection.close()
     return "\n\n".join(sql.replace("\r\n", "\n") for (sql,) in rows)
@@ -164,6 +167,7 @@ class Generator:
     """Greedy FP16 batch generation with thinking off. Needs torch and a GPU."""
 
     def __init__(self, model_id: str = MODEL_ID, max_new_tokens: int = 2048) -> None:
+        super().__init__()
         # Imported here so the local gate never needs torch or transformers.
         self._torch = importlib.import_module("torch")
         transformers = importlib.import_module("transformers")
@@ -171,9 +175,8 @@ class Generator:
             model_id, padding_side="left"
         )
         self._model = (
-            transformers.AutoModelForImageTextToText.from_pretrained(
-                model_id, dtype=self._torch.float16
-            )
+            transformers.AutoModelForImageTextToText
+            .from_pretrained(model_id, dtype=self._torch.float16)
             .to("cuda")
             .eval()
         )
@@ -205,7 +208,10 @@ class Generator:
                 raise
             raise GenerationOutOfMemoryError from error
         new_tokens = generated[:, batch["input_ids"].shape[1] :]
-        return self._tokenizer.batch_decode(new_tokens, skip_special_tokens=True)
+        return cast(
+            "list[str]",
+            self._tokenizer.batch_decode(new_tokens, skip_special_tokens=True),
+        )
 
 
 def generate_split(
@@ -274,9 +280,9 @@ def run(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--batch-size", type=int, default=16)
-    parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
-    parser.add_argument(
+    _ = parser.add_argument("--batch-size", type=int, default=16)
+    _ = parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
+    _ = parser.add_argument(
         "--data", type=Path, default=Path(tempfile.gettempdir()) / "multispider"
     )
     args = parser.parse_args(argv)

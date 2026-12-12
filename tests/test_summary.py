@@ -42,11 +42,11 @@ def records() -> list[Prediction]:
 
 def test_accuracy_gap_and_median_seconds_per_language() -> None:
     rows = {row.language: row for row in summarise(records())}
-    assert rows["en"].accuracy == 1.0
-    assert rows["de"].accuracy == 0.5
-    assert rows["de"].gap == -0.5
-    assert rows["en"].median_seconds == 1.0
-    assert rows["de"].median_seconds == 21.5
+    assert rows["en"].accuracy == pytest.approx(1.0)
+    assert rows["de"].accuracy == pytest.approx(0.5)
+    assert rows["de"].gap == pytest.approx(-0.5)
+    assert rows["en"].median_seconds == pytest.approx(1.0)
+    assert rows["de"].median_seconds == pytest.approx(21.5)
 
 
 def test_intervals_surround_the_estimate_and_are_paired_with_english() -> None:
@@ -72,7 +72,7 @@ def test_only_questions_answered_in_every_language_are_compared() -> None:
 
 def test_load_reads_one_json_object_per_line(tmp_path: Path) -> None:
     path = tmp_path / "predictions.jsonl"
-    path.write_text(
+    _ = path.write_text(
         "".join(json.dumps(r) + "\n" for r in records()[:3]), encoding="utf-8"
     )
     assert load(path) == records()[:3]
@@ -82,7 +82,9 @@ def test_main_prints_a_table(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tmp_path / "predictions.jsonl"
-    path.write_text("".join(json.dumps(r) + "\n" for r in records()), encoding="utf-8")
+    _ = path.write_text(
+        "".join(json.dumps(r) + "\n" for r in records()), encoding="utf-8"
+    )
     main([str(path)])
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].startswith("Metric: execution accuracy")
@@ -98,7 +100,7 @@ def test_mcnemar_counts_discordant_pairs_and_gives_the_exact_p_value() -> None:
     assert (result.only_first, result.only_second) == (8, 0)
     assert result.p_value == pytest.approx(2 / 256)
     (tie,) = mcnemar(first, first)
-    assert tie.p_value == 1.0
+    assert tie.p_value == pytest.approx(1.0)
 
 
 def test_out_of_memory_rows_are_counted_per_language(
@@ -113,7 +115,7 @@ def test_out_of_memory_rows_are_counted_per_language(
     assert summary["en"].out_of_memory == 0
     assert summary["de"].out_of_memory == 3
     path = tmp_path / "predictions.jsonl"
-    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    _ = path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     main([str(path)])
     lines = capsys.readouterr().out.splitlines()
     assert lines[1].endswith("out of memory")
@@ -125,4 +127,4 @@ def test_median_seconds_cover_the_same_questions_as_accuracy() -> None:
     slow = [record(i, "en", correct=False, seconds=1000.0) for i in range(100, 150)]
     rows = [*records(), *slow]
     summary = {row.language: row for row in summarise(rows)}
-    assert summary["en"].median_seconds == 1.0
+    assert summary["en"].median_seconds == pytest.approx(1.0)

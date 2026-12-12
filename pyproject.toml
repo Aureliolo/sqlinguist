@@ -34,35 +34,55 @@ sequence = [
     { cmd = "ruff format --check" },
     { cmd = "pyright" },
     { cmd = "ty check" },
-    { cmd = "vulture src tests --min-confidence 100" },
+    { cmd = "vulture src tests" },
     { cmd = "pytest" },
 ]
 
 [tool.ruff]
 target-version = "py315"
+preview = true
 
 [tool.ruff.lint]
 select = ["ALL"]
 ignore = [
-    "D101", "D102", "D103", "D104", "D105", "D106", "D107", # demand docstrings that only restate the name
-    "D203", # conflicts with D211
-    "D213", # conflicts with D212
-    "COM812", # conflicts with the formatter
-    "CPY001", # the licence is in LICENSE, a notice in every file only adds noise
+    "undocumented-public-class", "undocumented-public-method", "undocumented-public-function", "undocumented-public-package", "undocumented-magic-method", "undocumented-public-nested-class", "undocumented-public-init", # demand docstrings that only restate the name
+    "incorrect-blank-line-before-class-docstring", # conflicts with D211
+    "multiline-docstring-summary-on-first-line", # conflicts with D212
+    "missing-trailing-comma", # conflicts with the formatter
+    "missing-docstring-returns-section", "undocumented-raised-exception", # demand Returns and Raises sections that only restate the signature
+    "missing-copyright-notice", # the licence is in LICENSE, a notice in every file only adds noise
 ]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
-    "S101", # pytest asserts
-    "PLR2004", # expected values in asserts are literals
+    "assert", # pytest asserts
+    "magic-value-comparison", # expected values in asserts are literals
 ]
 
 [tool.pyright]
 include = ["src", "tests"]
 typeCheckingMode = "strict"
+reportImplicitOverride = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportMissingSuperCall = "error"
+reportImplicitStringConcatenation = "error"
+reportPropertyTypeMismatch = "error"
+reportUninitializedInstanceVariable = "error"
+reportUnusedCallResult = "error"
+enableTypeIgnoreComments = false
 
 [tool.ty.src]
 include = ["src", "tests"]
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.ty.rules]
+all = "error"
+
+[tool.vulture]
+min_confidence = 60 # the lowest level, so unused attributes and classes count too
+ignore_names = ["text_factory"] # sqlite3 reads this attribute, nothing here calls it
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

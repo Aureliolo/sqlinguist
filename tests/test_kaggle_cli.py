@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 def test_the_script_is_one_self_contained_file() -> None:
     script = build_script()
-    compile(script, "pilot.py", "exec")
+    _ = compile(script, "pilot.py", "exec")
     assert script.startswith("from __future__ import annotations")
     assert "pip" in script.split("def ")[0]
     assert "sqlpilot" not in script

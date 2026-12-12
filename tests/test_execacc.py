@@ -20,8 +20,8 @@ LOOP = (
 def db(tmp_path: Path) -> Path:
     path = tmp_path / "db.sqlite"
     connection = sqlite3.connect(path)
-    connection.execute("CREATE TABLE singer (id INTEGER, name TEXT, age INTEGER)")
-    connection.executemany(
+    _ = connection.execute("CREATE TABLE singer (id INTEGER, name TEXT, age INTEGER)")
+    _ = connection.executemany(
         "INSERT INTO singer VALUES (?, ?, ?)",
         [(1, "Ann", 30), (2, "Bob", 20), (3, "Cy", 20)],
     )
@@ -103,4 +103,4 @@ def test_the_official_year_of_curdate_rewrite_is_applied(db: Path) -> None:
 
 def test_a_gold_query_that_fails_is_an_error(db: Path) -> None:
     with pytest.raises(ValueError, match="gold"):
-        execution_match(db, "SELECT 1", "SELECT * FROM nowhere")
+        _ = execution_match(db, "SELECT 1", "SELECT * FROM nowhere")

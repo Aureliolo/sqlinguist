@@ -7,7 +7,7 @@ Needs KAGGLE_API_TOKEN in the environment.
 
 import argparse
 import json
-import subprocess
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs the fixed kaggle command
 import sys
 import tempfile
 from importlib.metadata import version
@@ -51,8 +51,8 @@ def stage(directory: Path, user: str) -> None:
         "enable_gpu": True,
         "enable_internet": True,
     }
-    (directory / SCRIPT).write_text(build_script(), encoding="utf-8")
-    (directory / "kernel-metadata.json").write_text(
+    _ = (directory / SCRIPT).write_text(build_script(), encoding="utf-8")
+    _ = (directory / "kernel-metadata.json").write_text(
         json.dumps(metadata, indent=2), encoding="utf-8"
     )
 
@@ -84,17 +84,17 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     push = commands.add_parser("push")
-    push.add_argument("--user", required=True)
+    _ = push.add_argument("--user", required=True)
     pull = commands.add_parser("pull")
-    pull.add_argument("--user", required=True)
-    pull.add_argument("--out", type=Path, required=True)
+    _ = pull.add_argument("--user", required=True)
+    _ = pull.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "push":
         with tempfile.TemporaryDirectory() as staging:
             stage(Path(staging), args.user)
-            subprocess.run(push_command(Path(staging)), check=True)  # noqa: S603 - fixed argv, no shell
+            _ = subprocess.run(push_command(Path(staging)), check=True)  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
     else:
-        subprocess.run(pull_command(args.user, args.out), check=True)  # noqa: S603 - fixed argv, no shell
+        _ = subprocess.run(pull_command(args.user, args.out), check=True)  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
 
 
 if __name__ == "__main__":

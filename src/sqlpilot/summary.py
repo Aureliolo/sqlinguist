@@ -68,7 +68,7 @@ def summarise(predictions: list[Prediction]) -> list[LanguageSummary]:
     ids = sorted(set(correct[BASELINE]).intersection(*correct.values()))
     outcomes = {language: [correct[language][i] for i in ids] for language in languages}
 
-    rng = random.Random(SEED)  # noqa: S311 - resampling, not security
+    rng = random.Random(SEED)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - resampling, not security
     resamples = [rng.choices(range(len(ids)), k=len(ids)) for _ in range(RESAMPLES)]
     accuracy = {
         language: [
@@ -133,24 +133,22 @@ def _signed(value: float) -> str:
 
 
 def _line(row: LanguageSummary) -> str:
-    return "  ".join(
-        [
-            row.language,
-            str(row.questions),
-            _percent(row.accuracy),
-            f"[{_percent(row.interval[0])}, {_percent(row.interval[1])}]",
-            _signed(row.gap),
-            f"[{_signed(row.gap_interval[0])}, {_signed(row.gap_interval[1])}]",
-            f"{row.median_seconds:.2f}",
-            str(row.out_of_memory),
-        ]
-    )
+    return "  ".join([
+        row.language,
+        str(row.questions),
+        _percent(row.accuracy),
+        f"[{_percent(row.interval[0])}, {_percent(row.interval[1])}]",
+        _signed(row.gap),
+        f"[{_signed(row.gap_interval[0])}, {_signed(row.gap_interval[1])}]",
+        f"{row.median_seconds:.2f}",
+        str(row.out_of_memory),
+    ])
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("predictions", type=Path)
-    parser.add_argument("--compare", type=Path, help="a second predictions file")
+    _ = parser.add_argument("predictions", type=Path)
+    _ = parser.add_argument("--compare", type=Path, help="a second predictions file")
     args = parser.parse_args(argv)
     header = [
         "language",
@@ -170,4 +168,4 @@ def main(argv: list[str] | None = None) -> None:
             f"{t.language}  {t.only_first}  {t.only_second}  p={t.p_value:.4f}"
             for t in mcnemar(load(args.predictions), load(args.compare))
         )
-    print("\n".join(lines))  # noqa: T201 - the command's output
+    print("\n".join(lines))  # ruff: ignore[print] - the command's output
