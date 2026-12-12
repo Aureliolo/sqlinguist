@@ -1,0 +1,94 @@
+"""Execution accuracy on tiny SQLite fixtures."""
+
+import sqlite3
+from typing import TYPE_CHECKING
+
+import pytest
+
+from sqlpilot.execacc import execution_match
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+LOOP = (
+    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) "
+    "SELECT count(*) FROM c"
+)
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Path:
+    path = tmp_path / "db.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE singer (id INTEGER, name TEXT, age INTEGER)")
+    connection.executemany(
+        "INSERT INTO singer VALUES (?, ?, ?)",
+        [(1, "Ann", 30), (2, "Bob", 20), (3, "Cy", 20)],
+    )
+    connection.commit()
+    connection.close()
+    return path
+
+
+def test_same_rows_in_another_order_match_without_order_by(db: Path) -> None:
+    assert execution_match(
+        db, "SELECT name FROM singer ORDER BY name DESC", "SELECT name FROM singer"
+    )
+
+
+def test_row_order_matters_when_gold_has_order_by(db: Path) -> None:
+    gold = "SELECT name FROM singer ORDER BY name"
+    assert execution_match(db, gold, gold)
+    assert not execution_match(db, "SELECT name FROM singer ORDER BY name DESC", gold)
+
+
+def test_column_order_is_ignored(db: Path) -> None:
+    assert execution_match(
+        db, "SELECT age, name FROM singer", "SELECT name, age FROM singer"
+    )
+
+
+def test_different_rows_do_not_match(db: Path) -> None:
+    assert not execution_match(
+        db, "SELECT name FROM singer WHERE age > 25", "SELECT name FROM singer"
+    )
+
+
+def test_duplicate_counts_matter(db: Path) -> None:
+    assert not execution_match(
+        db, "SELECT age FROM singer LIMIT 2", "SELECT age FROM singer"
+    )
+
+
+def test_distinct_is_ignored_like_the_official_evaluation(db: Path) -> None:
+    assert execution_match(
+        db, "SELECT DISTINCT age FROM singer", "SELECT age FROM singer"
+    )
+
+
+@pytest.mark.parametrize(
+    "predicted",
+    [
+        "SELEC name FROM singer",
+        "SELECT name FROM nowhere",
+        "",
+        "  ",
+        "SELECT 1; SELECT 2",
+    ],
+)
+def test_a_prediction_that_does_not_run_is_wrong(db: Path, predicted: str) -> None:
+    assert not execution_match(db, predicted, "SELECT name FROM singer")
+
+
+def test_a_prediction_that_runs_too_long_is_wrong(db: Path) -> None:
+    assert not execution_match(db, LOOP, "SELECT count(*) FROM singer", timeout=0.2)
+
+
+def test_a_prediction_cannot_change_the_database(db: Path) -> None:
+    assert not execution_match(db, "DELETE FROM singer", "SELECT name FROM singer")
+    assert execution_match(db, "SELECT name FROM singer", "SELECT name FROM singer")
+
+
+def test_a_gold_query_that_fails_is_an_error(db: Path) -> None:
+    with pytest.raises(ValueError, match="gold"):
+        execution_match(db, "SELECT 1", "SELECT * FROM nowhere")

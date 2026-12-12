@@ -1,0 +1,114 @@
+"""Execution accuracy on Spider SQLite databases, as test-suite-sql-eval compares.
+
+Usage: execution_match(db_path, predicted_sql, gold_sql).
+"""
+
+import sqlite3
+import time
+from collections import Counter
+from itertools import product
+from typing import TYPE_CHECKING, Protocol, cast
+
+import sqlparse
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+Row = tuple[object, ...]
+TIMEOUT_SECONDS = 5.0
+PROGRESS_STEPS = 10_000
+
+
+class _Token(Protocol):
+    value: str
+
+
+def _decode(raw: bytes) -> str:
+    return raw.decode(errors="ignore")
+
+
+def _normalise(sql: str) -> str:
+    # The official evaluation repairs split operators and drops DISTINCT first.
+    sql = sql.replace("> =", ">=").replace("< =", "<=").replace("! =", "!=")
+    tokens = cast(
+        "Iterator[_Token]", sqlparse.parse(sql)[0].flatten()
+    )  # sqlparse is untyped
+    return "".join(token.value for token in tokens if token.value.lower() != "distinct")
+
+
+def _run(db_path: Path, sql: str, timeout: float) -> list[Row] | None:
+    # Read-only, so a predicted DELETE or DROP cannot damage the shared database.
+    connection = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+    connection.text_factory = _decode
+    deadline = time.monotonic() + timeout
+    connection.set_progress_handler(lambda: time.monotonic() > deadline, PROGRESS_STEPS)
+    try:
+        return connection.execute(sql).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        connection.close()
+
+
+def _unordered(row: Row) -> Row:
+    return tuple(sorted(row, key=lambda value: str(value) + str(type(value))))
+
+
+def _same_rows(first: list[Row], second: list[Row], *, order_matters: bool) -> bool:
+    if order_matters:
+        return first == second
+    return Counter(first) == Counter(second)
+
+
+def _same_result(gold: list[Row], predicted: list[Row], *, order_matters: bool) -> bool:
+    if not gold and not predicted:
+        return True
+    if len(gold) != len(predicted) or len(gold[0]) != len(predicted[0]):
+        return False
+    if not _same_rows(
+        [_unordered(row) for row in gold],
+        [_unordered(row) for row in predicted],
+        order_matters=order_matters,
+    ):
+        return False
+    # Columns may come in any order, so try every column permutation that can match.
+    width = len(gold[0])
+    gold_values = [{row[i] for row in gold} for i in range(width)]
+    predicted_values = [{row[i] for row in predicted} for i in range(width)]
+    candidates = [
+        [j for j in range(width) if predicted_values[j] <= gold_values[i]]
+        for i in range(width)
+    ]
+    return any(
+        _same_rows(
+            gold,
+            [tuple(row[j] for j in perm) for row in predicted],
+            order_matters=order_matters,
+        )
+        for perm in product(*candidates)
+        if len(set(perm)) == width
+    )
+
+
+def execution_match(
+    db_path: Path, predicted: str, gold: str, timeout: float = TIMEOUT_SECONDS
+) -> bool:
+    """Say whether both queries run and return the same rows.
+
+    Row order counts only when the gold query has ORDER BY. A prediction that fails or
+    exceeds the timeout is wrong. A gold query that fails raises ValueError.
+    """
+    gold_sql = _normalise(gold)
+    gold_rows = _run(db_path, gold_sql, timeout)
+    if gold_rows is None:
+        msg = f"gold query failed: {gold}"
+        raise ValueError(msg)
+    if not predicted.strip():
+        return False
+    predicted_rows = _run(db_path, _normalise(predicted), timeout)
+    if predicted_rows is None:
+        return False
+    return _same_result(
+        gold_rows, predicted_rows, order_matters="order by" in gold_sql.lower()
+    )
