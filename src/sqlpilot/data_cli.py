@@ -8,6 +8,10 @@ import argparse
 import json
 from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections import Counter
 
 from sqlpilot.spiderdata import (
     QUERY_TIMEOUT_SECONDS,
@@ -34,6 +38,34 @@ def _report(counts: dict[str, object]) -> None:
     print(json.dumps(counts))  # ruff: ignore[print] - the command's output
 
 
+def _named_path(value: str) -> tuple[str, Path]:
+    name, separator, path = value.partition("=")
+    if not (separator and name and path):
+        msg = f"{value!r} is not NAME=PATH"
+        raise argparse.ArgumentTypeError(msg)
+    return name, Path(path)
+
+
+def _join_table(
+    kept: list[Translated],
+    dropped: Counter[tuple[str, str]],
+    missing: Counter[str],
+    languages: tuple[str, ...],
+) -> None:
+    print("language kept missing dropped")  # ruff: ignore[print] - the command's output
+    for language in languages:
+        reasons = {
+            reason: n
+            for (lang, reason), n in sorted(dropped.items())
+            if lang == language
+        }
+        counts = (sum(1 for row in kept if row.language == language), missing[language])
+        print(f"{language} {counts[0]} {counts[1]} {json.dumps(reasons)}")  # ruff: ignore[print] - the command's output
+    unlisted = {key: n for key, n in sorted(dropped.items()) if key[0] not in languages}
+    if unlisted:
+        print(f"other {json.dumps({'/'.join(key): n for key, n in unlisted.items()})}")  # ruff: ignore[print] - the command's output
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -46,7 +78,8 @@ def _parser() -> argparse.ArgumentParser:
     _ = filtering.add_argument(
         "--test-set",
         action="append",
-        default=[],
+        required=True,
+        type=_named_path,
         metavar="NAME=PATH",
         help="a JSON list with db_id per item, repeat for each test set",
     )
@@ -86,14 +119,16 @@ def main(argv: list[str] | None = None) -> None:
     match args.command:
         case "filter":
             rows = load_train(args.spider)
-            test_sets = {
-                name: db_ids_of(Path(path))
-                for name, _, path in (item.partition("=") for item in args.test_set)
-            }
+            test_sets = {name: db_ids_of(path) for name, path in args.test_set}
             check_overlap(rows, test_sets)
             kept, dropped = execution_filter(rows, args.spider, args.timeout)
             write_examples(args.out, kept)
-            _report({"loaded": len(rows), "kept": len(kept), "dropped": dropped})
+            _report({
+                "loaded": len(rows),
+                "kept": len(kept),
+                "dropped": dropped,
+                "checked_test_sets": list(test_sets),
+            })
         case "select":
             picked = select(read_examples(args.rows), args.count, args.seed)
             write_examples(args.out, picked)
@@ -101,13 +136,13 @@ def main(argv: list[str] | None = None) -> None:
         case "job":
             write_job(read_examples(args.rows), args.out, tuple(args.languages))
         case "join":
-            joined, dropped = join_translations(
+            joined, dropped, missing = join_translations(
                 read_examples(args.rows),
                 read_jsonl(args.translated),
                 tuple(args.languages),
             )
             write_jsonl(args.out, (asdict(row) for row in joined))
-            _report({"kept": len(joined), "dropped": dropped})
+            _join_table(joined, dropped, missing, tuple(args.languages))
         case _:
             export_train(
                 read_examples(args.rows),

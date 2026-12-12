@@ -22,8 +22,10 @@ TIMEOUT_SECONDS = 30.0
 PROGRESS_STEPS = 10_000
 
 
-class _Token(Protocol):
+class Token(Protocol):
     value: str
+    ttype: object
+    is_whitespace: bool
 
 
 def _decode(raw: bytes) -> str:
@@ -33,8 +35,8 @@ def _decode(raw: bytes) -> str:
 def _normalise(sql: str) -> str:
     # The official evaluation repairs split operators and drops DISTINCT first.
     sql = sql.replace("> =", ">=").replace("< =", "<=").replace("! =", "!=")
-    tokens: Iterator[_Token] = cast(  # sqlparse is untyped
-        "Iterator[_Token]", sqlparse.parse(sql)[0].flatten()
+    tokens: Iterator[Token] = cast(  # sqlparse is untyped
+        "Iterator[Token]", sqlparse.parse(sql)[0].flatten()
     )
     sql = "".join(token.value for token in tokens if token.value.lower() != "distinct")
     return re.sub(

@@ -8,9 +8,10 @@ Usage: write_job, join_translations, export_train.
 import json
 import random
 import re
-from collections import Counter
+import unicodedata
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, cast
 
 import sqlparse
 
@@ -21,20 +22,21 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
     from pathlib import Path
 
+    from sqlpilot.execacc import Token
     from sqlpilot.spiderdata import Example
 
 LANGUAGES = ("de", "fr", "es", "ja", "zh", "vi", "it", "pt", "hi")
 STRING = re.compile(r"'([^']*)'|\"([^\"]*)\"")
-NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?!\w)")
+NUMBER = re.compile(r"(?<![A-Za-z0-9_.])[0-9]+(?:\.[0-9]+)?(?![A-Za-z0-9_])")
 AUDIT_SIZE = 100
 AUDIT_SEED = 0
 CODE_LIKE = re.compile(r"_|\d|.[A-Z]")
-
-
-class _Token(Protocol):
-    value: str
-    ttype: object
-    is_whitespace: bool
+# A prompt in these languages must hold a character of the script.
+SCRIPTS = {
+    "ja": re.compile(r"[\u3040-\u30ff\u3400-\u9fff]"),
+    "zh": re.compile(r"[\u3400-\u9fff]"),
+    "hi": re.compile(r"[\u0900-\u097f]"),
+}
 
 
 @dataclass(frozen=True)
@@ -81,7 +83,7 @@ def _identifiers(query: str) -> set[str]:
     flat = [
         token
         for token in cast(
-            "Iterator[_Token]",  # sqlparse is untyped
+            "Iterator[Token]",  # sqlparse is untyped
             sqlparse.parse(query)[0].flatten(),
         )
         if not token.is_whitespace
@@ -95,16 +97,32 @@ def _identifiers(query: str) -> set[str]:
     return {name for name in names if CODE_LIKE.search(name)}
 
 
+def _ascii_digits(text: str) -> str:
+    return "".join(
+        str(unicodedata.digit(char)) if unicodedata.category(char) == "Nd" else char
+        for char in text
+    )
+
+
+def _has_word(text: str, haystack: str) -> bool:
+    # Only ASCII letters and digits bound a word: "M" is not in "male", but is in "Mの".
+    return bool(
+        re.search(
+            rf"(?<![A-Za-z0-9]){re.escape(text)}(?![A-Za-z0-9])",
+            haystack,
+            re.IGNORECASE,
+        )
+    )
+
+
 def _keeps_literals(english: str, translation: str, query: str) -> bool:
     strings, numbers = _literals(query)
     english_numbers, translated_numbers = (
-        set(NUMBER.findall(english)),
-        set(NUMBER.findall(translation)),
+        set(NUMBER.findall(_ascii_digits(english))),
+        set(NUMBER.findall(_ascii_digits(translation))),
     )
     return all(
-        text.casefold() in translation.casefold()
-        for text in strings
-        if text.casefold() in english.casefold()
+        _has_word(text, translation) for text in strings if _has_word(text, english)
     ) and all(
         number in translated_numbers for number in numbers if number in english_numbers
     )
@@ -115,6 +133,11 @@ def _untranslated(english: str, translation: str) -> bool:
         return " ".join(text.casefold().split())
 
     return not normal(translation) or normal(translation) == normal(english)
+
+
+def _in_script(language: str, translation: str) -> bool:
+    script = SCRIPTS.get(language)
+    return script is None or bool(script.search(translation))
 
 
 def _keeps_identifiers(english: str, translation: str, query: str) -> bool:
@@ -129,35 +152,44 @@ def join_translations(
     examples: Iterable[Example],
     translated: Iterable[dict[str, str]],
     languages: tuple[str, ...] = LANGUAGES,
-) -> tuple[list[Translated], Counter[str]]:
+) -> tuple[list[Translated], Counter[tuple[str, str]], Counter[str]]:
     """Join rows (row_id, language, prompt) to their gold SQL and check them.
 
     The database and gold query always come from the English example, never from the
     translation. A row is dropped for an unknown row_id or language, a repeat, an
     empty or unchanged prompt, a gold literal that was in the English question but not
     in the translation, or a code-like identifier that was in the English question but
-    not in the translation.
+    not in the translation. Drops are counted by (language, reason). A language that
+    needs a script (ja, zh, hi) drops a prompt without it as wrong_language. The last
+    counter holds, per language, the rows the service never returned.
     """
     by_id = {_row_id(example.id): example for example in examples}
     kept: list[Translated] = []
-    dropped: Counter[str] = Counter()
+    dropped: Counter[tuple[str, str]] = Counter()
     seen: set[tuple[str, str]] = set()
+    returned: defaultdict[str, set[str]] = defaultdict(set)
     for row in translated:
         example = by_id.get(row["row_id"])
+        language = row["language"]
+        prompt = row["prompt"]
+        if example is not None and language in languages:
+            returned[language].add(row["row_id"])
         if example is None:
-            dropped["unknown_row"] += 1
-        elif row["language"] not in languages:
-            dropped["unknown_language"] += 1
-        elif (row["row_id"], row["language"]) in seen:
-            dropped["duplicate"] += 1
-        elif _untranslated(example.question, row["prompt"]):
-            dropped["untranslated"] += 1
-        elif not _keeps_literals(example.question, row["prompt"], example.query):
-            dropped["literal_changed"] += 1
-        elif not _keeps_identifiers(example.question, row["prompt"], example.query):
-            dropped["identifier_translated"] += 1
+            dropped[language, "unknown_row"] += 1
+        elif language not in languages:
+            dropped[language, "unknown_language"] += 1
+        elif (row["row_id"], language) in seen:
+            dropped[language, "duplicate"] += 1
+        elif _untranslated(example.question, prompt):
+            dropped[language, "untranslated"] += 1
+        elif not _in_script(language, prompt):
+            dropped[language, "wrong_language"] += 1
+        elif not _keeps_literals(example.question, prompt, example.query):
+            dropped[language, "literal_changed"] += 1
+        elif not _keeps_identifiers(example.question, prompt, example.query):
+            dropped[language, "identifier_translated"] += 1
         else:
-            seen.add((row["row_id"], row["language"]))
+            seen.add((row["row_id"], language))
             kept.append(
                 Translated(
                     example.id,
@@ -169,7 +201,10 @@ def join_translations(
                     example.hardness,
                 )
             )
-    return kept, dropped
+    missing = Counter({
+        language: len(by_id) - len(returned[language]) for language in languages
+    })
+    return kept, dropped, +missing
 
 
 def export_train(

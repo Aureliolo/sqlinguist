@@ -274,7 +274,7 @@ def run(
             if text is None:
                 row["error"] = "oom"
             lines.append(json.dumps(row, ensure_ascii=False) + "\n")
-        with output.open("a", encoding="utf-8") as file:
+        with output.open("a", encoding="utf-8", newline="\n") as file:
             file.writelines(lines)
 
 

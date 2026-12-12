@@ -41,7 +41,7 @@ def test_the_job_has_only_a_join_id_and_the_question(tmp_path: Path) -> None:
 
 
 def test_a_faithful_translation_joins_to_its_gold_sql() -> None:
-    kept, dropped = join_translations(
+    kept, dropped, _ = join_translations(
         [DUTCH],
         [_row("q7", "de", "Zeige Artikel aus Dutch mit Preis über 5.")],
         LANGUAGES,
@@ -72,16 +72,16 @@ def test_a_faithful_translation_joins_to_its_gold_sql() -> None:
 def test_a_row_that_fails_a_check_is_dropped_and_counted(
     row: dict[str, str], reason: str
 ) -> None:
-    kept, dropped = join_translations([DUTCH], [row], LANGUAGES)
+    kept, dropped, _ = join_translations([DUTCH], [row], LANGUAGES)
     assert not kept
-    assert dropped == {reason: 1}
+    assert dropped == {(row["language"], reason): 1}
 
 
 def test_a_literal_the_english_question_lacks_is_not_required() -> None:
     english = Example(
         1, "shop", "Items sold in Spain.", "SELECT * FROM item LIMIT 3", "easy"
     )
-    kept, _ = join_translations(
+    kept, _, _ = join_translations(
         [english], [_row("q1", "fr", "Articles vendus en Espagne.")], LANGUAGES
     )
     assert len(kept) == 1
@@ -89,23 +89,81 @@ def test_a_literal_the_english_question_lacks_is_not_required() -> None:
 
 def test_a_repeated_row_is_dropped() -> None:
     same = _row("q7", "de", "Dutch 5")
-    kept, dropped = join_translations([DUTCH], [same, same], LANGUAGES)
+    kept, dropped, _ = join_translations([DUTCH], [same, same], LANGUAGES)
     assert len(kept) == 1
-    assert dropped == {"duplicate": 1}
+    assert dropped == {("de", "duplicate"): 1}
 
 
 def test_a_translated_identifier_is_dropped() -> None:
-    kept, dropped = join_translations(
+    kept, dropped, _ = join_translations(
         [CODE],
         [_row("q8", "fr", "Montre le nom_article de chaque article.")],
         LANGUAGES,
     )
     assert not kept
-    assert dropped == {"identifier_translated": 1}
-    kept, _ = join_translations(
+    assert dropped == {("fr", "identifier_translated"): 1}
+    kept, _, _ = join_translations(
         [CODE], [_row("q8", "fr", "Montre le item_name de chaque article.")], LANGUAGES
     )
     assert len(kept) == 1
+
+
+def test_a_literal_is_a_word_not_a_fragment() -> None:
+    english = Example(
+        2, "shop", "List male students.", "SELECT * FROM s WHERE sex = 'M'", "easy"
+    )
+    kept, dropped, _ = join_translations(
+        [english], [_row("q2", "ja", "男子学生を挙げてください。")], ("ja",)
+    )
+    assert len(kept) == 1
+    assert not dropped
+    kept, dropped, _ = join_translations(
+        [english], [_row("q2", "ja", "M は男子学生を挙げてください。")], ("ja",)
+    )
+    assert len(kept) == 1
+
+
+@pytest.mark.parametrize(
+    ("language", "prompt"),
+    [("ja", "価格が５を超える商品"), ("hi", "कीमत ५ से अधिक वाले आइटम")],
+)
+def test_non_ascii_digits_count_as_the_same_number(language: str, prompt: str) -> None:
+    english = Example(
+        3, "shop", "Items priced above 5.", "SELECT 1 WHERE p > 5", "easy"
+    )
+    kept, dropped, _ = join_translations(
+        [english], [_row("q3", language, prompt)], (language,)
+    )
+    assert len(kept) == 1
+    assert not dropped
+
+
+@pytest.mark.parametrize(
+    ("language", "prompt"),
+    [
+        ("ja", "Liste der Artikel"),
+        ("zh", "Liste der Artikel"),
+        ("hi", "Liste der Artikel"),
+    ],
+)
+def test_a_prompt_without_the_script_is_wrong_language(
+    language: str, prompt: str
+) -> None:
+    english = Example(4, "shop", "List the items.", "SELECT 1", "easy")
+    kept, dropped, _ = join_translations(
+        [english], [_row("q4", language, prompt)], (language,)
+    )
+    assert not kept
+    assert dropped == {(language, "wrong_language"): 1}
+
+
+def test_drops_are_counted_per_language_and_missing_rows_are_counted() -> None:
+    english = [DUTCH, CODE]
+    rows = [_row("q7", "de", "Holland 5"), _row("q7", "fr", "Dutch 5")]
+    kept, dropped, missing = join_translations(english, rows, LANGUAGES)
+    assert len(kept) == 1
+    assert dropped == {("de", "literal_changed"): 1}
+    assert missing == {"de": 1, "fr": 1}
 
 
 def _spider(tmp_path: Path) -> Path:
@@ -126,7 +184,7 @@ def test_export_writes_english_and_translated_chat_rows_and_audit_samples(
 ) -> None:
     spider = _spider(tmp_path)
     translated = [_row("q7", "de", "Zeige Artikel aus Dutch mit Preis über 5.")]
-    joined, _ = join_translations([DUTCH], translated, LANGUAGES)
+    joined, _, _ = join_translations([DUTCH], translated, LANGUAGES)
     export_train([DUTCH], joined, spider, tmp_path / "out")
     rows = read_jsonl(tmp_path / "out" / "train.jsonl")
     assert [row["language"] for row in rows] == ["en", "de"]
@@ -146,7 +204,7 @@ def test_the_audit_sample_holds_at_most_100_rows_per_language(tmp_path: Path) ->
     spider = _spider(tmp_path)
     rows = [Example(i, "shop", f"Dutch {i}", "SELECT 1", "easy") for i in range(150)]
     translated = [_row(f"q{i}", "fr", f"Néerlandais {i}") for i in range(150)]
-    joined, _ = join_translations(rows, translated, LANGUAGES)
+    joined, _, _ = join_translations(rows, translated, LANGUAGES)
     export_train(rows, joined, spider, tmp_path / "out")
     assert len(read_jsonl(tmp_path / "out" / "audit-fr.jsonl")) == 100
 
@@ -164,12 +222,16 @@ def test_an_empty_or_unchanged_prompt_is_dropped(prompt: str) -> None:
     plain = Example(
         9, "shop", "List items made in Dutch with price above 5.", "SELECT 1", "easy"
     )
-    joined, dropped = join_translations([plain], [_row("q9", "de", prompt)], LANGUAGES)
+    joined, dropped, _ = join_translations(
+        [plain], [_row("q9", "de", prompt)], LANGUAGES
+    )
     assert joined == []
-    assert dropped["untranslated"] == 1
+    assert dropped["de", "untranslated"] == 1
 
 
-def test_the_cli_runs_select_job_join_and_export(tmp_path: Path) -> None:
+def test_the_cli_runs_select_job_join_and_export(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     spider = _spider(tmp_path)
     rows = tmp_path / "rows.jsonl"
     write_examples(rows, [DUTCH])
@@ -191,6 +253,8 @@ def test_the_cli_runs_select_job_join_and_export(tmp_path: Path) -> None:
         "--out",
         str(joined),
     ])
+    table = capsys.readouterr().out
+    assert "de 1 0 {}" in table
     main([
         "export",
         "--spider",
@@ -203,3 +267,4 @@ def test_the_cli_runs_select_job_join_and_export(tmp_path: Path) -> None:
         str(tmp_path / "out"),
     ])
     assert len(read_jsonl(tmp_path / "out" / "train.jsonl")) == 2
+    assert b"\r" not in (tmp_path / "out" / "train.jsonl").read_bytes()

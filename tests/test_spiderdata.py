@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from sqlpilot.data_cli import main
 from sqlpilot.hardness import hardness
 from sqlpilot.spiderdata import (
     Example,
@@ -17,6 +18,7 @@ from sqlpilot.spiderdata import (
     read_examples,
     select,
     write_examples,
+    write_jsonl,
 )
 
 if TYPE_CHECKING:
@@ -156,3 +158,59 @@ def test_examples_survive_a_file_round_trip(tmp_path: Path) -> None:
     rows = _many()[:3]
     write_examples(tmp_path / "rows.jsonl", rows)
     assert read_examples(tmp_path / "rows.jsonl") == rows
+
+
+def test_a_result_of_only_nulls_is_dropped(tmp_path: Path) -> None:
+    root = tmp_path / "spider"
+    (root / "database" / "shop").mkdir(parents=True)
+    connection = sqlite3.connect(root / "database" / "shop" / "shop.sqlite")
+    _ = connection.execute("CREATE TABLE item (price INTEGER)")
+    connection.commit()
+    connection.close()
+    rows = [Example(0, "shop", "q", "SELECT avg(price) FROM item", "easy")]
+    kept, dropped = execution_filter(rows, root)
+    assert not kept
+    assert dropped == {"null_only": 1}
+
+
+def test_jsonl_files_use_unix_line_endings(tmp_path: Path) -> None:
+    write_jsonl(tmp_path / "x.jsonl", [{"a": 1}, {"a": 2}])
+    assert (tmp_path / "x.jsonl").read_bytes() == b'{"a": 1}\n{"a": 2}\n'
+
+
+def test_the_filter_command_reports_the_test_sets_it_checked(
+    spider: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = tmp_path / "dev.json"
+    _ = other.write_text(json.dumps([{"db_id": "x"}]), encoding="utf-8")
+    out = tmp_path / "kept.jsonl"
+    main([
+        "filter",
+        "--spider",
+        str(spider),
+        "--out",
+        str(out),
+        "--test-set",
+        f"dev={other}",
+        "--timeout",
+        "0.3",
+    ])
+    report = json.loads(capsys.readouterr().out)
+    assert report["checked_test_sets"] == ["dev"]
+    assert report["kept"] == 1
+    assert [row.question for row in read_examples(out)] == ["q0"]
+
+
+@pytest.mark.parametrize("arguments", [[], ["--test-set", "dev.json"]])
+def test_the_filter_command_needs_a_named_test_set(
+    spider: Path, tmp_path: Path, arguments: list[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        main([
+            "filter",
+            "--spider",
+            str(spider),
+            "--out",
+            str(tmp_path / "o"),
+            *arguments,
+        ])

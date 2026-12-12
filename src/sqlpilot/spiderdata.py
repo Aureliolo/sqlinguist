@@ -36,8 +36,8 @@ def db_path(spider: Path, db_id: str) -> Path:
 
 def write_jsonl(path: Path, rows: Iterable[object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = (json.dumps(row, ensure_ascii=False) for row in rows)
-    _ = path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    with path.open("w", encoding="utf-8", newline="\n") as file:
+        file.writelines(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -91,7 +91,7 @@ def check_overlap(rows: Iterable[Example], test_sets: dict[str, set[str]]) -> No
 def execution_filter(
     rows: Iterable[Example], spider: Path, timeout: float = QUERY_TIMEOUT_SECONDS
 ) -> tuple[list[Example], Counter[str]]:
-    """Keep rows whose gold query runs, returns rows and ends within the timeout."""
+    """Keep rows whose gold query runs, ends in time and returns a non-NULL value."""
     kept: list[Example] = []
     dropped: Counter[str] = Counter()
     for row in rows:
@@ -101,6 +101,8 @@ def execution_filter(
             dropped["timeout" if time.monotonic() - began >= timeout else "error"] += 1
         elif not result:
             dropped["no_rows"] += 1
+        elif all(value is None for result_row in result for value in result_row):
+            dropped["null_only"] += 1
         else:
             kept.append(row)
     return kept, dropped
