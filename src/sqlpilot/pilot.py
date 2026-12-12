@@ -11,6 +11,7 @@ import importlib
 import json
 import re
 import sqlite3
+import sys
 import tempfile
 import time
 import urllib.request
@@ -201,19 +202,23 @@ class Generator:
 def generate_split(
     generate: Callable[[list[str]], list[str]], prompts: list[str]
 ) -> tuple[list[str | None], int]:
-    """Halve the batch on out-of-memory and say the smallest size that was tried.
+    """Halve the batch on out-of-memory and say the smallest size that worked.
 
-    None marks a lone prompt that still fails.
+    None marks a lone prompt that still fails. It reports no size, so one bad
+    prompt never shrinks the batches after it.
     """
     try:
         return list(generate(prompts)), len(prompts)
     except GenerationOutOfMemoryError:
         if len(prompts) == 1:
-            return [None], 1
+            return [None], sys.maxsize
     middle = len(prompts) // 2
     first, first_size = generate_split(generate, prompts[:middle])
     second, second_size = generate_split(generate, prompts[middle:])
-    return first + second, min(first_size, second_size)
+    merged = first + second
+    if None in merged:
+        return merged, sys.maxsize
+    return merged, min(first_size, second_size)
 
 
 def run(
@@ -236,7 +241,8 @@ def run(
         prompts = [build_prompt(schema_of(q.db_path), q.question) for q in batch]
         began = time.perf_counter()
         outputs, worked = generate_split(generate, prompts)
-        batch_size = min(batch_size, worked)
+        if worked < len(batch):
+            batch_size = min(batch_size, worked)
         per_question = (time.perf_counter() - began) / len(batch)
         lines: list[str] = []
         for q, text in zip(batch, outputs, strict=True):
@@ -249,6 +255,7 @@ def run(
                 "correct": text is not None
                 and execution_match(q.db_path, prediction, q.gold),
                 "seconds": per_question,
+                "batch_size": batch_size,
             }
             if text is None:
                 row["error"] = "oom"

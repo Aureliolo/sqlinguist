@@ -119,6 +119,7 @@ def test_a_run_writes_one_line_per_question_with_the_fields_needed(
         "gold",
         "correct",
         "seconds",
+        "batch_size",
     }
     assert {(r["language"], r["id"]): r["correct"] for r in rows} == {
         (language, i): i == 0 for language in ("en", "de") for i in range(3)
@@ -312,6 +313,26 @@ def test_later_batches_start_at_the_size_that_worked(tmp_path: Path, db: Path) -
     many = [Question(i, "en", db, f"question {i}", "SELECT 1") for i in range(24)]
     run(many, fits_four, out, batch_size=8)
     assert seen == [8, 4, 4, 4, 4, 4, 4]
+
+
+def test_one_prompt_that_fails_alone_keeps_the_batch_size(
+    tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "predictions.jsonl"
+    seen: list[int] = []
+
+    def one_is_too_big(prompts: list[str]) -> list[str]:
+        seen.append(len(prompts))
+        if "question 0" in prompts[0] or any("question 0" in p for p in prompts):
+            raise GenerationOutOfMemoryError
+        return ["SELECT name FROM singer"] * len(prompts)
+
+    many = [Question(i, "en", db, f"question {i}", "SELECT 1") for i in range(100, 124)]
+    many.insert(0, Question(0, "en", db, "question 0", "SELECT 1"))
+    run(many, one_is_too_big, out, batch_size=8)
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert [r["batch_size"] for r in rows] == [8] * len(many)
+    assert seen[-2:] == [8, 1]
 
 
 def write_dev(root: Path, language: str, items: list[tuple[str, str]]) -> None:
