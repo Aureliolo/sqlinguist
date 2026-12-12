@@ -1,3 +1,52 @@
 # sqlpilot
 
-Measurement pilot for a multilingual text-to-SQL model. See the sections below once written.
+Measurement pilot for a multilingual text-to-SQL model. It runs base Qwen3.5-4B on
+MultiSpider dev (the `with_English_value` variant, built on Spider's SQLite databases) and reports
+execution accuracy per language and seconds per question on a Kaggle T4.
+
+The prompt, SQL extraction and scoring follow a public Qwen3.5 Spider benchmark, so the English
+score can be checked against it. Scoring follows the execution check of Spider's test-suite-sql-eval,
+on the original database only.
+
+## Gate
+
+```
+uv run poe gate
+```
+
+Runs ruff, the format check, pyright strict, ty, vulture and pytest. Torch and transformers are not
+local dependencies. They are installed inside the Kaggle notebook only.
+
+## Run the pilot
+
+Push, with a Kaggle API token in `KAGGLE_API_TOKEN` and your Kaggle user name:
+
+```
+uv run pilot-kaggle push --user YOUR_KAGGLE_USER
+```
+
+The kernel is private, uses a T4 GPU and has internet on. It downloads the model and the data, runs
+200 questions per language (en, de, fr, ja, zh) and writes `predictions.jsonl`. It saves after every
+batch and resumes from that file if it is run again in the same session.
+
+Pull the output once the run has finished:
+
+```
+uv run pilot-kaggle pull --user YOUR_KAGGLE_USER --out out
+```
+
+Summarise:
+
+```
+uv run pilot-summary out/predictions.jsonl
+uv run pilot-summary out/predictions.jsonl --compare other/predictions.jsonl
+```
+
+This prints accuracy per language with a paired bootstrap 95% interval over question ids, the gap to
+English, and the median seconds per question. Seconds are the batch time divided by the batch size.
+`--compare` adds an exact McNemar test per language against a second predictions file.
+
+## Licence
+
+Code is MIT. MultiSpider is distributed under a Creative Commons licence (the dataset card says
+`cc`). Spider is listed as cc-by-sa-4.0 on Hugging Face. Qwen3.5-4B is Apache-2.0.

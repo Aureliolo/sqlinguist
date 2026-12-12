@@ -5,6 +5,7 @@ Usage: pilot-summary PREDICTIONS_JSONL
 
 import argparse
 import json
+import math
 import random
 import statistics
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from typing import TypedDict, cast
 BASELINE = "en"
 RESAMPLES = 2000
 SEED = 0
+METRIC = "Metric: execution accuracy, test-suite-sql-eval exec_eval, original database"
 
 
 class Prediction(TypedDict):
@@ -89,6 +91,33 @@ def summarise(predictions: list[Prediction]) -> list[LanguageSummary]:
     return summaries
 
 
+@dataclass(frozen=True)
+class Mcnemar:
+    language: str
+    only_first: int
+    only_second: int
+    p_value: float
+
+
+def mcnemar(first: list[Prediction], second: list[Prediction]) -> list[Mcnemar]:
+    """Exact two-sided McNemar test per language on the shared questions."""
+    right = [
+        {(p["language"], p["id"]): p["correct"] for p in predictions}
+        for predictions in (first, second)
+    ]
+    results: list[Mcnemar] = []
+    for language in dict.fromkeys(p["language"] for p in first):
+        shared = [k for k in right[0] if k[0] == language and k in right[1]]
+        only_first = sum(right[0][k] and not right[1][k] for k in shared)
+        only_second = sum(right[1][k] and not right[0][k] for k in shared)
+        total = only_first + only_second
+        tail = sum(math.comb(total, i) for i in range(min(only_first, only_second) + 1))
+        results.append(
+            Mcnemar(language, only_first, only_second, min(1.0, 2 * tail / 2**total))
+        )
+    return results
+
+
 def _percent(value: float) -> str:
     return f"{100 * value:.1f}%"
 
@@ -97,9 +126,24 @@ def _signed(value: float) -> str:
     return f"{100 * value:+.1f}"
 
 
+def _line(row: LanguageSummary) -> str:
+    return "  ".join(
+        [
+            row.language,
+            str(row.questions),
+            _percent(row.accuracy),
+            f"[{_percent(row.interval[0])}, {_percent(row.interval[1])}]",
+            _signed(row.gap),
+            f"[{_signed(row.gap_interval[0])}, {_signed(row.gap_interval[1])}]",
+            f"{row.median_seconds:.2f}",
+        ]
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("predictions", type=Path)
+    parser.add_argument("--compare", type=Path, help="a second predictions file")
     args = parser.parse_args(argv)
     header = [
         "language",
@@ -110,15 +154,12 @@ def main(argv: list[str] | None = None) -> None:
         "gap interval",
         "median s/question",
     ]
-    print(*header, sep="  ")  # noqa: T201 - the command's output
-    for row in summarise(load(args.predictions)):
-        print(  # noqa: T201 - the command's output
-            row.language,
-            row.questions,
-            _percent(row.accuracy),
-            f"[{_percent(row.interval[0])}, {_percent(row.interval[1])}]",
-            _signed(row.gap),
-            f"[{_signed(row.gap_interval[0])}, {_signed(row.gap_interval[1])}]",
-            f"{row.median_seconds:.2f}",
-            sep="  ",
+    lines = [METRIC, "  ".join(header)]
+    lines.extend(_line(row) for row in summarise(load(args.predictions)))
+    if args.compare:
+        lines.append("\nMcNemar, first file against --compare")
+        lines.extend(
+            f"{t.language}  {t.only_first}  {t.only_second}  p={t.p_value:.4f}"
+            for t in mcnemar(load(args.predictions), load(args.compare))
         )
+    print("\n".join(lines))  # noqa: T201 - the command's output

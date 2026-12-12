@@ -3,12 +3,12 @@
 import json
 from typing import TYPE_CHECKING
 
-from sqlpilot.summary import load, main, summarise
+import pytest
+
+from sqlpilot.summary import load, main, mcnemar, summarise
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
     from sqlpilot.summary import Prediction
 
@@ -77,6 +77,17 @@ def test_main_prints_a_table(
     path.write_text("".join(json.dumps(r) + "\n" for r in records()), encoding="utf-8")
     main([str(path)])
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].split()[:3] == ["language", "questions", "accuracy"]
-    assert [line.split()[0] for line in lines[1:]] == ["en", "de"]
-    assert "50.0%" in lines[2]
+    assert lines[0].startswith("Metric: execution accuracy")
+    assert lines[1].split()[:3] == ["language", "questions", "accuracy"]
+    assert [line.split()[0] for line in lines[2:]] == ["en", "de"]
+    assert "50.0%" in lines[3]
+
+
+def test_mcnemar_counts_discordant_pairs_and_gives_the_exact_p_value() -> None:
+    first = [record(i, "en", correct=True) for i in range(10)]
+    second = [record(i, "en", correct=i >= 8) for i in range(10)]
+    (result,) = mcnemar(first, second)
+    assert (result.only_first, result.only_second) == (8, 0)
+    assert result.p_value == pytest.approx(2 / 256)
+    (tie,) = mcnemar(first, first)
+    assert tie.p_value == 1.0
