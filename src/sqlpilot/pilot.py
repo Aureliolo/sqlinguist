@@ -9,6 +9,7 @@ It appends to DIR/predictions.jsonl after every batch and resumes from that file
 import argparse
 import importlib
 import json
+import os
 import random
 import re
 import sqlite3
@@ -46,6 +47,10 @@ Rules:
 - Output only the query, inside a single ```sql code block.
 - Do not explain your reasoning and do not write any text outside the code block.
 """
+
+
+class GenerationOutOfMemoryError(Exception):
+    """Raised by a generator when a batch ran out of GPU memory."""
 
 
 @dataclass(frozen=True)
@@ -118,7 +123,9 @@ class Generator:
     """Greedy FP16 batch generation with thinking off. Needs torch and a GPU."""
 
     def __init__(self, model_id: str = MODEL_ID, max_new_tokens: int = 2048) -> None:
-        # Imported here so the local gate never needs torch or transformers.
+        # Must be set before torch is first imported. Imported here so the local
+        # gate never needs torch or transformers.
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
         self._torch = importlib.import_module("torch")
         transformers = importlib.import_module("transformers")
         self._tokenizer = transformers.AutoTokenizer.from_pretrained(
@@ -147,12 +154,32 @@ class Generator:
             for prompt in prompts
         ]
         batch = self._tokenizer(texts, return_tensors="pt", padding=True).to("cuda")
-        with self._torch.inference_mode():
-            generated = self._model.generate(
-                **batch, max_new_tokens=self._max_new_tokens, do_sample=False
-            )
+        try:
+            with self._torch.inference_mode():
+                generated = self._model.generate(
+                    **batch, max_new_tokens=self._max_new_tokens, do_sample=False
+                )
+        except self._torch.OutOfMemoryError as error:
+            del batch
+            self._torch.cuda.empty_cache()
+            raise GenerationOutOfMemoryError from error
         new_tokens = generated[:, batch["input_ids"].shape[1] :]
         return self._tokenizer.batch_decode(new_tokens, skip_special_tokens=True)
+
+
+def generate_split(
+    generate: Callable[[list[str]], list[str]], prompts: list[str]
+) -> list[str | None]:
+    """Halve the batch on out-of-memory. None marks a lone prompt that still fails."""
+    try:
+        return list(generate(prompts))
+    except GenerationOutOfMemoryError:
+        if len(prompts) == 1:
+            return [None]
+    middle = len(prompts) // 2
+    return generate_split(generate, prompts[:middle]) + generate_split(
+        generate, prompts[middle:]
+    )
 
 
 def run(
@@ -172,19 +199,22 @@ def run(
         batch = pending[start : start + batch_size]
         prompts = [build_prompt(schema_of(q.db_path), q.question) for q in batch]
         began = time.perf_counter()
-        outputs = generate(prompts)
+        outputs = generate_split(generate, prompts)
         per_question = (time.perf_counter() - began) / len(batch)
         lines: list[str] = []
         for q, text in zip(batch, outputs, strict=True):
-            prediction = extract_sql(text)
+            prediction = "" if text is None else extract_sql(text)
             row = {
                 "id": q.id,
                 "language": q.language,
                 "prediction": prediction,
                 "gold": q.gold,
-                "correct": execution_match(q.db_path, prediction, q.gold),
+                "correct": text is not None
+                and execution_match(q.db_path, prediction, q.gold),
                 "seconds": per_question,
             }
+            if text is None:
+                row["error"] = "oom"
             lines.append(json.dumps(row, ensure_ascii=False) + "\n")
         with output.open("a", encoding="utf-8") as file:
             file.writelines(lines)

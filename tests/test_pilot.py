@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from sqlpilot.pilot import (
+    GenerationOutOfMemoryError,
     Question,
     build_prompt,
     extract_sql,
@@ -143,6 +144,48 @@ def test_a_run_cut_short_resumes_without_repeating_finished_questions(
         for r in map(json.loads, out.read_text(encoding="utf-8").splitlines())
     ]
     assert len(keys) == len(set(keys)) == 6
+
+
+def test_a_batch_that_runs_out_of_memory_is_split_and_every_question_is_answered(
+    tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "predictions.jsonl"
+    seen: list[int] = []
+
+    def fails_once_on_a_full_batch(prompts: list[str]) -> list[str]:
+        seen.append(len(prompts))
+        if len(seen) == 1:
+            raise GenerationOutOfMemoryError
+        return ["```sql\nSELECT name FROM singer\n```"] * len(prompts)
+
+    run(questions(db), fails_once_on_a_full_batch, out, batch_size=4)
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert seen[:3] == [4, 2, 2]
+    assert len(rows) == 6
+    assert all(r["correct"] and "error" not in r for r in rows)
+
+
+def test_a_question_that_always_runs_out_of_memory_is_wrong_and_the_run_goes_on(
+    tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "predictions.jsonl"
+
+    def fails_on_question_1(prompts: list[str]) -> list[str]:
+        if any("question 1" in p for p in prompts):
+            raise GenerationOutOfMemoryError
+        return ["```sql\nSELECT name FROM singer\n```"] * len(prompts)
+
+    run(questions(db), fails_on_question_1, out, batch_size=3)
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 6
+    for r in rows:
+        if r["id"] == 1:
+            assert r["error"] == "oom"
+            assert r["prediction"] == ""
+            assert r["correct"] is False
+        else:
+            assert r["correct"] is True
+            assert "error" not in r
 
 
 def test_questions_are_read_from_the_dev_files_without_downloading_what_exists(
