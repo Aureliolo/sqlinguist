@@ -31,6 +31,7 @@ NUMBER = re.compile(r"(?<![A-Za-z0-9_.])[0-9]+(?:\.[0-9]+)?(?![A-Za-z0-9_])")
 AUDIT_SIZE = 100
 AUDIT_SEED = 0
 CODE_LIKE = re.compile(r"_|\d|.[A-Z]")
+LATIN_WORD = re.compile(r"[A-Za-z]+")
 KANA = re.compile(r"[\u3040-\u30ff]")
 CJK = re.compile(r"[\u3400-\u9fff]")
 DEVANAGARI = re.compile(r"[\u0900-\u097f]")
@@ -135,12 +136,20 @@ def _untranslated(english: str, translation: str) -> bool:
     return not normal(translation) or normal(translation) == normal(english)
 
 
-def _in_script(language: str, translation: str) -> bool:
-    """Whether a ja, zh or hi prompt is mostly in its own script, kana-wise right."""
+def _in_script(language: str, translation: str, query: str) -> bool:
+    """Whether a ja, zh or hi prompt is mostly in its own script, kana-wise right.
+
+    Latin words that also occur in the gold query are literals or column names the
+    translation must keep, so they do not count against the script.
+    """
     own = {"ja": (KANA, CJK), "zh": (CJK,), "hi": (DEVANAGARI,)}.get(language)
     if own is None:
         return True
-    letters = [char for char in translation if char.isalpha()]
+    kept = {word.casefold() for word in LATIN_WORD.findall(query)}
+    text = LATIN_WORD.sub(
+        lambda match: "" if match[0].casefold() in kept else match[0], translation
+    )
+    letters = [char for char in text if unicodedata.category(char)[0] in "LM"]
     kana = sum(1 for char in letters if KANA.match(char))
     if (language == "ja" and not kana) or (language == "zh" and kana):
         return False
@@ -168,8 +177,9 @@ def join_translations(
     empty or unchanged prompt, a gold literal that was in the English question but not
     in the translation, or a code-like identifier that was in the English question but
     not in the translation. Drops are counted by (language, reason). A language that
-    needs a script (ja, zh, hi) drops a prompt without it as wrong_language. The last
-    counter holds, per language, the rows the service never returned.
+    needs a script (ja, zh, hi) drops a prompt not mostly in it as
+    wrong_language. The last counter holds, per language, the rows the service never
+    returned.
     """
     by_id = {_row_id(example.id): example for example in examples}
     kept: list[Translated] = []
@@ -191,7 +201,7 @@ def join_translations(
             dropped[language, "duplicate"] += 1
         elif _untranslated(example.question, prompt):
             dropped[language, "untranslated"] += 1
-        elif not _in_script(language, prompt):
+        elif not _in_script(language, prompt, example.query):
             dropped[language, "wrong_language"] += 1
         elif not _keeps_literals(example.question, prompt, example.query):
             dropped[language, "literal_changed"] += 1

@@ -189,6 +189,32 @@ def test_a_prompt_in_the_wrong_cjk_language_or_mostly_latin_is_dropped(
     assert dropped == {(language, "wrong_language"): 1}
 
 
+@pytest.mark.parametrize(
+    ("language", "prompt"),
+    [
+        (
+            "ja",
+            "部署が Customer Service で都市が Los Angeles の従業員の名前を表示。",
+        ),
+        ("zh", "显示 Los Angeles 市 Customer Service 部门员工的姓名。"),
+        ("hi", "Los Angeles शहर में Customer Service विभाग के कर्मचारियों के नाम दिखाएँ।"),
+    ],
+)
+def test_a_prompt_keeping_latin_literals_is_kept(language: str, prompt: str) -> None:
+    english = Example(
+        6,
+        "shop",
+        "Show staff in Customer Service in Los Angeles.",
+        "SELECT name FROM staff WHERE dept = 'Customer Service' AND c = 'Los Angeles'",
+        "easy",
+    )
+    kept, dropped, _ = join_translations(
+        [english], [_row("q6", language, prompt)], (language,)
+    )
+    assert len(kept) == 1
+    assert not dropped
+
+
 def test_a_row_with_an_unknown_id_is_skipped_before_its_other_fields_are_read() -> None:
     kept, dropped, _ = join_translations([DUTCH], [{"row_id": "q99"}], LANGUAGES)
     assert not kept
