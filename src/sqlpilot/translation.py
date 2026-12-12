@@ -3,6 +3,9 @@
 The job file shape follows the adaption SDK (0.21.0): a JSONL upload with a join column
 and a prompt column, then translate(sample_rate, languages) on the uploaded dataset.
 Usage: write_job, join_translations, export_train.
+
+Gold SQL literals found in a question go up as [V1], [V2] placeholders, so the service
+cannot translate them, and join puts them back.
 """
 
 import json
@@ -19,7 +22,7 @@ from sqlpilot.pilot import SYSTEM_PROMPT, build_prompt, schema_of
 from sqlpilot.spiderdata import db_path, write_jsonl
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Mapping
     from pathlib import Path
 
     from sqlpilot.execacc import Token
@@ -28,6 +31,7 @@ if TYPE_CHECKING:
 LANGUAGES = ("de", "fr", "es", "ja", "zh", "vi", "it", "pt", "hi")
 STRING = re.compile(r"'([^']*)'|\"([^\"]*)\"")
 NUMBER = re.compile(r"(?<![A-Za-z0-9_.])[0-9]+(?:\.[0-9]+)?(?![A-Za-z0-9_])")
+PLACEHOLDER = re.compile(r"\[V\d+\]")
 AUDIT_SIZE = 100
 AUDIT_SEED = 0
 CODE_LIKE = re.compile(r"_|\d|.[A-Z]")
@@ -58,12 +62,16 @@ def write_job(
 ) -> None:
     """Write the upload (row_id, prompt) and out.params.json, the translate arguments.
 
-    sample_rate 1.0 translates every row into every language.
+    sample_rate 1.0 translates every row into every language. Literals in the question
+    are replaced by placeholders.
     """
     write_jsonl(
         out,
         (
-            {"row_id": _row_id(example.id), "prompt": example.question}
+            {
+                "row_id": _row_id(example.id),
+                "prompt": _placeholders(example.question, example.query)[0],
+            }
             for example in examples
         ),
     )
@@ -75,6 +83,44 @@ def _literals(query: str) -> tuple[list[str], list[str]]:
     strings = [first or second for first, second in STRING.findall(query)]
     numbers = cast("list[str]", NUMBER.findall(STRING.sub(" ", query)))
     return [text for text in (s.strip("%") for s in strings) if text], numbers
+
+
+def _placeholders(question: str, query: str) -> tuple[str, dict[str, str]]:
+    """Swap each gold literal the question holds as a word for [Vn].
+
+    Longest literal first, so "Clerical Staff" wins over "Staff". The map gives each
+    placeholder the text as the question wrote it.
+    """
+    strings, numbers = _literals(query)
+    by_case = {text.casefold(): text for text in [*strings, *numbers]}
+    found = sorted(
+        (
+            text
+            for text in by_case.values()
+            if re.search(
+                rf"(?<![\w.]){re.escape(text)}(?!\w|\.\d)", question, re.IGNORECASE
+            )
+        ),
+        key=len,
+        reverse=True,
+    )
+    if not found:
+        return question, {}
+    names = {text.casefold(): f"[V{n}]" for n, text in enumerate(found, 1)}
+    originals: dict[str, str] = {}
+
+    def swap(match: re.Match[str]) -> str:
+        name = names[match["value"].casefold()]
+        _ = originals.setdefault(name, match["value"])
+        return name
+
+    alternatives = "|".join(re.escape(text) for text in found)
+    pattern = rf"(?<![\w.])(?P<value>{alternatives})(?!\w|\.\d)"
+    return re.sub(pattern, swap, question, flags=re.IGNORECASE), originals
+
+
+def _restore(text: str, originals: dict[str, str]) -> str:
+    return PLACEHOLDER.sub(lambda match: originals.get(match[0], match[0]), text)
 
 
 def _identifiers(query: str) -> set[str]:
@@ -165,9 +211,32 @@ def _keeps_identifiers(english: str, translation: str, query: str) -> bool:
     )
 
 
+def _content_fault(
+    example: Example, language: str, prompt: str, restored: str
+) -> str | None:
+    """Return the first reason a translation is unusable, or None.
+
+    prompt is the upload text back from the service, restored the same with the
+    placeholders put back.
+    """
+    if set(PLACEHOLDER.findall(prompt)) != set(
+        _placeholders(example.question, example.query)[1]
+    ):
+        return "placeholder_lost"
+    if _untranslated(example.question, restored):
+        return "untranslated"
+    if not _in_script(language, restored, example.query):
+        return "wrong_language"
+    if not _keeps_literals(example.question, restored, example.query):
+        return "literal_changed"
+    if not _keeps_identifiers(example.question, restored, example.query):
+        return "identifier_translated"
+    return None
+
+
 def join_translations(
     examples: Iterable[Example],
-    translated: Iterable[dict[str, str]],
+    translated: Iterable[Mapping[str, str | None]],
     languages: tuple[str, ...] = LANGUAGES,
 ) -> tuple[list[Translated], Counter[tuple[str, str]], Counter[str]]:
     """Join the Adaption download rows to their gold SQL and check them.
@@ -181,8 +250,10 @@ def join_translations(
     in the translation, or a code-like identifier that was in the English question but
     not in the translation. Drops are counted by (language, reason). A language that
     needs a script (ja, zh, hi) drops a prompt not mostly in it as
-    wrong_language. The last counter holds, per language, the rows the service never
-    returned.
+    wrong_language. A null prompt or language is dropped as missing_value. A prompt
+    that lost a placeholder or holds an unknown one is dropped as placeholder_lost,
+    otherwise the placeholders are put back before the other checks. The last counter
+    holds, per language, the rows the service never returned.
     """
     by_id = {_row_id(example.id): example for example in examples}
     kept: list[Translated] = []
@@ -190,27 +261,28 @@ def join_translations(
     seen: set[tuple[str, str]] = set()
     returned: defaultdict[str, set[str]] = defaultdict(set)
     for row in (r for r in translated if r.get("target_language_code") != "original"):
-        language = row.get("target_language_code", "")
-        row_id = row["original_completion"]
+        language = row.get("target_language_code")
+        row_id = row["original_completion"] or ""
         example = by_id.get(row_id)
         if example is None:
-            dropped[language, "unknown_row"] += 1
+            dropped[language or "", "unknown_row"] += 1
             continue
         prompt = row["original_prompt"]
+        if prompt is None or language is None:
+            dropped[language or "", "missing_value"] += 1
+            continue
+        mapping = _placeholders(example.question, example.query)[1]
+        restored = _restore(prompt, mapping)
         if language in languages:
             returned[language].add(row_id)
         if language not in languages:
             dropped[language, "unknown_language"] += 1
         elif (row_id, language) in seen:
             dropped[language, "duplicate"] += 1
-        elif _untranslated(example.question, prompt):
-            dropped[language, "untranslated"] += 1
-        elif not _in_script(language, prompt, example.query):
-            dropped[language, "wrong_language"] += 1
-        elif not _keeps_literals(example.question, prompt, example.query):
-            dropped[language, "literal_changed"] += 1
-        elif not _keeps_identifiers(example.question, prompt, example.query):
-            dropped[language, "identifier_translated"] += 1
+        elif (
+            reason := _content_fault(example, language, prompt, restored)
+        ) is not None:
+            dropped[language, reason] += 1
         else:
             seen.add((row_id, language))
             kept.append(
@@ -219,7 +291,7 @@ def join_translations(
                     example.db_id,
                     language,
                     example.question,
-                    prompt,
+                    restored,
                     example.query,
                     example.hardness,
                 )

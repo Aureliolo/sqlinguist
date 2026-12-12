@@ -2,17 +2,19 @@
 
 import json
 import sqlite3
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from sqlpilot.data_cli import main
 from sqlpilot.pilot import SYSTEM_PROMPT
 from sqlpilot.spiderdata import Example, read_jsonl, write_examples
-from sqlpilot.translation import export_train, join_translations, write_job
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from sqlpilot.translation import (
+    export_train,
+    join_translations,
+    write_job,
+)
 
 LANGUAGES = ("de", "fr")
 DUTCH = Example(
@@ -38,7 +40,7 @@ def _row(row_id: str, language: str, prompt: str) -> dict[str, str]:
 def test_the_job_has_only_a_join_id_and_the_question(tmp_path: Path) -> None:
     write_job([DUTCH], tmp_path / "job.jsonl", LANGUAGES)
     assert read_jsonl(tmp_path / "job.jsonl") == [
-        {"row_id": "q7", "prompt": DUTCH.question}
+        {"row_id": "q7", "prompt": "List items made in [V1] with price above [V2]."}
     ]
     params = json.loads((tmp_path / "job.params.json").read_text(encoding="utf-8"))
     assert params == {"sample_rate": 1.0, "languages": ["de", "fr"]}
@@ -47,7 +49,7 @@ def test_the_job_has_only_a_join_id_and_the_question(tmp_path: Path) -> None:
 def test_a_faithful_translation_joins_to_its_gold_sql() -> None:
     kept, dropped, _ = join_translations(
         [DUTCH],
-        [_row("q7", "de", "Zeige Artikel aus Dutch mit Preis über 5.")],
+        [_row("q7", "de", "Zeige Artikel aus [V1] mit Preis über [V2].")],
         LANGUAGES,
     )
     assert not dropped
@@ -62,12 +64,12 @@ def test_a_faithful_translation_joins_to_its_gold_sql() -> None:
     ("row", "reason"),
     [
         (
-            _row("q7", "de", "Zeige Artikel aus Holland mit Preis über 5."),
-            "literal_changed",
+            _row("q7", "de", "Zeige Artikel aus Holland mit Preis über [V2]."),
+            "placeholder_lost",
         ),
         (
-            _row("q7", "de", "Zeige Artikel aus Dutch mit Preis über fünf."),
-            "literal_changed",
+            _row("q7", "de", "Zeige Artikel aus [V1] mit Preis über [V2] [V3]."),
+            "placeholder_lost",
         ),
         (_row("q99", "de", "Dutch 5"), "unknown_row"),
         (_row("q7", "xx", "Dutch 5"), "unknown_language"),
@@ -92,7 +94,7 @@ def test_a_literal_the_english_question_lacks_is_not_required() -> None:
 
 
 def test_a_repeated_row_is_dropped() -> None:
-    same = _row("q7", "de", "Dutch 5")
+    same = _row("q7", "de", "[V1] [V2]")
     kept, dropped, _ = join_translations([DUTCH], [same, same], LANGUAGES)
     assert len(kept) == 1
     assert dropped == {("de", "duplicate"): 1}
@@ -120,15 +122,14 @@ SEX = Example(
 @pytest.mark.parametrize(
     ("language", "prompt", "reason"),
     [
-        ("ja", "Mの学生は何人ですか。", None),
-        ("ja", "性別 M の学生は何人ですか。", None),
-        ("de", "Wie viele Studenten haben Geschlecht M?", None),
-        ("de", "Wie viele Studenten sind Männer?", "literal_changed"),
-        ("fr", "Combien d'étudiants ont le sexe Mâle ?", "literal_changed"),
-        ("ja", "男子学生は何人ですか。", "literal_changed"),
+        ("ja", "[V1]の学生は何人ですか。", None),
+        ("de", "Wie viele Studenten haben Geschlecht [V1]?", None),
+        ("de", "Wie viele Studenten sind Männer?", "placeholder_lost"),
+        ("fr", "Combien d'étudiants ont le sexe M ?", "placeholder_lost"),
+        ("fr", "Combien d'étudiants ont le sexe [V1] [V2] ?", "placeholder_lost"),
     ],
 )
-def test_a_literal_is_a_word_not_a_fragment(
+def test_a_translation_keeps_every_placeholder_and_adds_none(
     language: str, prompt: str, reason: str | None
 ) -> None:
     kept, dropped, _ = join_translations(
@@ -136,21 +137,8 @@ def test_a_literal_is_a_word_not_a_fragment(
     )
     assert len(kept) == (reason is None)
     assert dropped == ({(language, reason): 1} if reason is not None else {})
-
-
-@pytest.mark.parametrize(
-    ("language", "prompt"),
-    [("ja", "価格が５を超える商品"), ("hi", "कीमत ५ से अधिक वाले आइटम")],
-)
-def test_non_ascii_digits_count_as_the_same_number(language: str, prompt: str) -> None:
-    english = Example(
-        3, "shop", "Items priced above 5.", "SELECT 1 WHERE p > 5", "easy"
-    )
-    kept, dropped, _ = join_translations(
-        [english], [_row("q3", language, prompt)], (language,)
-    )
-    assert len(kept) == 1
-    assert not dropped
+    if reason is None:
+        assert "M" in kept[0].question
 
 
 @pytest.mark.parametrize(
@@ -198,10 +186,10 @@ def test_a_prompt_in_the_wrong_cjk_language_or_mostly_latin_is_dropped(
     [
         (
             "ja",
-            "部署が Customer Service で都市が Los Angeles の従業員の名前を表示。",
+            "部署が [V1] で都市が [V2] の従業員の名前を表示。",
         ),
-        ("zh", "显示 Los Angeles 市 Customer Service 部门员工的姓名。"),
-        ("hi", "Los Angeles शहर में Customer Service विभाग के कर्मचारियों के नाम दिखाएँ।"),
+        ("zh", "显示 [V2] 市 [V1] 部门员工的姓名。"),
+        ("hi", "[V2] शहर में [V1] विभाग के कर्मचारियों के नाम दिखाएँ।"),
     ],
 )
 def test_a_prompt_keeping_latin_literals_is_kept(language: str, prompt: str) -> None:
@@ -293,10 +281,10 @@ def test_the_adaption_download_is_read_and_original_rows_are_skipped() -> None:
 
 def test_drops_are_counted_per_language_and_missing_rows_are_counted() -> None:
     english = [DUTCH, CODE]
-    rows = [_row("q7", "de", "Holland 5"), _row("q7", "fr", "Dutch 5")]
+    rows = [_row("q7", "de", "Holland [V1]"), _row("q7", "fr", "[V1] [V2]")]
     kept, dropped, missing = join_translations(english, rows, LANGUAGES)
     assert len(kept) == 1
-    assert dropped == {("de", "literal_changed"): 1}
+    assert dropped == {("de", "placeholder_lost"): 1}
     assert missing == {"de": 1, "fr": 1}
 
 
@@ -317,7 +305,7 @@ def test_export_writes_english_and_translated_chat_rows_and_audit_samples(
     tmp_path: Path,
 ) -> None:
     spider = _spider(tmp_path)
-    translated = [_row("q7", "de", "Zeige Artikel aus Dutch mit Preis über 5.")]
+    translated = [_row("q7", "de", "Zeige Artikel aus [V1] mit Preis über [V2].")]
     joined, _, _ = join_translations([DUTCH], translated, LANGUAGES)
     export_train([DUTCH], joined, spider, tmp_path / "out")
     rows = read_jsonl(tmp_path / "out" / "train.jsonl")
@@ -336,7 +324,9 @@ def test_export_writes_english_and_translated_chat_rows_and_audit_samples(
 
 def test_the_audit_sample_holds_at_most_100_rows_per_language(tmp_path: Path) -> None:
     spider = _spider(tmp_path)
-    rows = [Example(i, "shop", f"Dutch {i}", "SELECT 1", "easy") for i in range(150)]
+    rows = [
+        Example(i, "shop", f"Dutch {i}", "SELECT item_name", "easy") for i in range(150)
+    ]
     translated = [_row(f"q{i}", "fr", f"Néerlandais {i}") for i in range(150)]
     joined, _, _ = join_translations(rows, translated, LANGUAGES)
     export_train(rows, joined, spider, tmp_path / "out")
@@ -374,7 +364,7 @@ def test_the_cli_runs_select_job_join_and_export(
     main(["job", "--rows", str(picked), "--out", str(job), "--languages", "de"])
     translated, joined = tmp_path / "translated.jsonl", tmp_path / "joined.jsonl"
     _ = translated.write_text(
-        json.dumps(_row("q7", "de", "Dutch 5")) + "\n", encoding="utf-8"
+        json.dumps(_row("q7", "de", "Preis [V2] in [V1]")) + "\n", encoding="utf-8"
     )
     main([
         "join",
@@ -402,3 +392,50 @@ def test_the_cli_runs_select_job_join_and_export(
     ])
     assert len(read_jsonl(tmp_path / "out" / "train.jsonl")) == 2
     assert b"\r" not in (tmp_path / "out" / "train.jsonl").read_bytes()
+
+
+def test_values_become_placeholders_longest_first_and_repeats_share_one(
+    tmp_path: Path,
+) -> None:
+    example = Example(
+        1,
+        "shop",
+        "Show the Staff of Clerical Staff, and clerical staff, in 2010 not 20100.",
+        "SELECT 1 WHERE a = 'Clerical Staff' AND b = 'staff' AND y = 2010",
+        "easy",
+    )
+    write_job([example], tmp_path / "job.jsonl", LANGUAGES)
+    assert read_jsonl(tmp_path / "job.jsonl")[0]["prompt"] == (
+        "Show the [V2] of [V1], and [V1], in [V3] not 20100."
+    )
+
+
+def test_a_value_inside_a_longer_word_is_left_alone(tmp_path: Path) -> None:
+    example = Example(
+        1, "shop", "Count the Staffers.", "SELECT 1 WHERE a = 'Staff'", "easy"
+    )
+    write_job([example], tmp_path / "job.jsonl", LANGUAGES)
+    assert read_jsonl(tmp_path / "job.jsonl")[0]["prompt"] == example.question
+
+
+@pytest.mark.parametrize(
+    "case", read_jsonl(Path(__file__).parent / "real_placeholder_rows.jsonl")
+)
+def test_a_real_placeholder_row_is_put_back_with_the_english_casing(
+    case: dict[str, Any],
+) -> None:
+    example, row = Example(**case["example"]), case["row"]
+    language = row["target_language_code"]
+    kept, dropped, _ = join_translations([example], [row], (language,))
+    assert not dropped
+    assert kept[0].question == case["restored"]
+
+
+def test_a_null_prompt_or_language_is_dropped_and_counted() -> None:
+    rows: list[dict[str, str | None]] = [
+        {**_row("q7", "de", ""), "original_prompt": None},
+        {**_row("q7", "de", "x"), "target_language_code": None},
+    ]
+    kept, dropped, _ = join_translations([DUTCH], rows, LANGUAGES)
+    assert not kept
+    assert dropped == {("de", "missing_value"): 1, ("", "missing_value"): 1}
