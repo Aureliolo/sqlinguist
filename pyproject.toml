@@ -1,0 +1,68 @@
+[project]
+name = "sqlpilot"
+version = "0.1.0"
+description = "Measurement pilot for a multilingual text-to-SQL model on MultiSpider dev."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.15"
+dependencies = ["sqlparse>=0.6.1"]
+
+[project.scripts]
+pilot-summary = "sqlpilot.summary:main"
+pilot-kaggle = "sqlpilot.kaggle_cli:main"
+
+[dependency-groups]
+dev = [
+    "kaggle>=2.2.5",
+    "poethepoet>=0.49.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+    "vulture>=2.16",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14"]
+build-backend = "uv_build"
+
+[tool.poe.tasks.gate]
+sequence = [
+    { cmd = "ruff check" },
+    { cmd = "ruff format --check" },
+    { cmd = "pyright" },
+    { cmd = "ty check" },
+    { cmd = "vulture src tests --min-confidence 100" },
+    { cmd = "pytest" },
+]
+
+[tool.ruff]
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D101", "D102", "D103", "D104", "D105", "D106", "D107", # demand docstrings that only restate the name
+    "D203", # conflicts with D211
+    "D213", # conflicts with D212
+    "COM812", # conflicts with the formatter
+    "CPY001", # the licence is in LICENSE, a notice in every file only adds noise
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101", # pytest asserts
+    "PLR2004", # expected values in asserts are literals
+]
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "strict"
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
