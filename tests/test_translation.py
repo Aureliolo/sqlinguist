@@ -28,7 +28,11 @@ CODE = Example(
 
 
 def _row(row_id: str, language: str, prompt: str) -> dict[str, str]:
-    return {"row_id": row_id, "language": language, "prompt": prompt}
+    return {
+        "original_completion": row_id,
+        "target_language_code": language,
+        "original_prompt": prompt,
+    }
 
 
 def test_the_job_has_only_a_join_id_and_the_question(tmp_path: Path) -> None:
@@ -74,7 +78,7 @@ def test_a_row_that_fails_a_check_is_dropped_and_counted(
 ) -> None:
     kept, dropped, _ = join_translations([DUTCH], [row], LANGUAGES)
     assert not kept
-    assert dropped == {(row["language"], reason): 1}
+    assert dropped == {(row["target_language_code"], reason): 1}
 
 
 def test_a_literal_the_english_question_lacks_is_not_required() -> None:
@@ -216,7 +220,8 @@ def test_a_prompt_keeping_latin_literals_is_kept(language: str, prompt: str) -> 
 
 
 def test_a_row_with_an_unknown_id_is_skipped_before_its_other_fields_are_read() -> None:
-    kept, dropped, _ = join_translations([DUTCH], [{"row_id": "q99"}], LANGUAGES)
+    row = {"original_completion": "q99"}
+    kept, dropped, _ = join_translations([DUTCH], [row], LANGUAGES)
     assert not kept
     assert sum(dropped.values()) == 1
     assert next(iter(dropped))[1] == "unknown_row"
@@ -248,6 +253,42 @@ def test_the_join_table_lists_rows_of_unlisted_languages_as_other(
     assert 'other {"xx/unknown_language": 1, "xx/unknown_row": 1}' in (
         capsys.readouterr().out
     )
+
+
+def test_the_adaption_download_is_read_and_original_rows_are_skipped() -> None:
+    original = {
+        "original_prompt": "List the titles of books that are not published.",
+        "original_completion": "q229",
+        "target_language": "original",
+        "target_language_code": "original",
+        "translation_join_id": "02935b63-88c5-433f-bd3a-7163b7fa5604",
+    }
+    japanese = {
+        "original_prompt": "エンジニアの全員よりも年齢が高い人の数を求めよ。",
+        "original_completion": "q4432",
+        "target_language": "Japanese",
+        "target_language_code": "ja",
+        "translation_join_id": "2b94fc7e-89e9-4883-ad18-59893cb08c46",
+    }
+    examples = [
+        Example(
+            229,
+            "book_2",
+            "List the titles of books that are not published.",
+            "SELECT Title FROM book WHERE Book_ID NOT IN (SELECT 1)",
+            "hard",
+        ),
+        Example(
+            4432,
+            "network_2",
+            "Find the number of people whose age is greater than all engineers.",
+            "SELECT count(*) FROM Person WHERE age > (SELECT max(age) FROM person)",
+            "hard",
+        ),
+    ]
+    kept, dropped, _ = join_translations(examples, [original, japanese], ("ja",))
+    assert [(row.id, row.language) for row in kept] == [(4432, "ja")]
+    assert not dropped
 
 
 def test_drops_are_counted_per_language_and_missing_rows_are_counted() -> None:

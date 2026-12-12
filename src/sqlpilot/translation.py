@@ -170,7 +170,10 @@ def join_translations(
     translated: Iterable[dict[str, str]],
     languages: tuple[str, ...] = LANGUAGES,
 ) -> tuple[list[Translated], Counter[tuple[str, str]], Counter[str]]:
-    """Join rows (row_id, language, prompt) to their gold SQL and check them.
+    """Join the Adaption download rows to their gold SQL and check them.
+
+    A row has original_completion (our row_id), target_language_code (the language)
+    and original_prompt (the translation). Rows coded "original" are skipped.
 
     The database and gold query always come from the English example, never from the
     translation. A row is dropped for an unknown row_id or language, a repeat, an
@@ -186,18 +189,19 @@ def join_translations(
     dropped: Counter[tuple[str, str]] = Counter()
     seen: set[tuple[str, str]] = set()
     returned: defaultdict[str, set[str]] = defaultdict(set)
-    for row in translated:
-        example = by_id.get(row["row_id"])
+    for row in (r for r in translated if r.get("target_language_code") != "original"):
+        language = row.get("target_language_code", "")
+        row_id = row["original_completion"]
+        example = by_id.get(row_id)
         if example is None:
-            dropped[row.get("language", ""), "unknown_row"] += 1
+            dropped[language, "unknown_row"] += 1
             continue
-        language = row["language"]
-        prompt = row["prompt"]
+        prompt = row["original_prompt"]
         if language in languages:
-            returned[language].add(row["row_id"])
+            returned[language].add(row_id)
         if language not in languages:
             dropped[language, "unknown_language"] += 1
-        elif (row["row_id"], language) in seen:
+        elif (row_id, language) in seen:
             dropped[language, "duplicate"] += 1
         elif _untranslated(example.question, prompt):
             dropped[language, "untranslated"] += 1
@@ -208,14 +212,14 @@ def join_translations(
         elif not _keeps_identifiers(example.question, prompt, example.query):
             dropped[language, "identifier_translated"] += 1
         else:
-            seen.add((row["row_id"], language))
+            seen.add((row_id, language))
             kept.append(
                 Translated(
                     example.id,
                     example.db_id,
-                    row["language"],
+                    language,
                     example.question,
-                    row["prompt"],
+                    prompt,
                     example.query,
                     example.hardness,
                 )
