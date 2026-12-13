@@ -133,12 +133,13 @@ BIBTEX = """\
     doi = {10.1609/aaai.v37i11.26499}
 }"""
 NAME = "SQLinguist-4B"
+WEIGHT_LICENCES = {"apache-2.0": "Apache-2.0, the licence of Qwen3.5-4B"}
 MULTISPIDER = "dreamerdeo/multispider"
 PORTUGUESE = "Marchanjo/spider-pt"
 MULTISPIDER_LANGUAGES = ("en", "de", "es", "fr", "ja", "zh", "vi")
 DATASET_ID = re.compile(r"[A-Za-z0-9][\w.-]*(/[\w.-]+)?")
 LICENSE_ID = re.compile(r"[A-Za-z0-9][\w.-]*")
-SIZE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)B\b")
+SIZE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)[bB]\b")
 
 
 def _name(language: str) -> str:
@@ -361,7 +362,7 @@ def _usage(options: CardOptions, training: dict[str, Any]) -> list[str]:
         "    db = sqlite3.connect(db_path)",
         '    rows = db.execute("SELECT sql FROM sqlite_master"',
         "                      \" WHERE type = 'table' AND sql IS NOT NULL\")",
-        '    return "\\n\\n".join(sql for (sql,) in rows)',
+        '    return "\\n\\n".join(sql for (sql,) in rows).replace("\\r\\n", "\\n")',
         "",
         "",
         f'tokenizer = AutoTokenizer.from_pretrained("{tokenizer_id}")',
@@ -377,7 +378,7 @@ def _usage(options: CardOptions, training: dict[str, Any]) -> list[str]:
         "output = model.generate(**inputs, max_new_tokens=2048, do_sample=False)",
         "new = output[0, inputs.input_ids.shape[1] :]",
         "answer = tokenizer.decode(new, skip_special_tokens=True)",
-        'blocks = re.findall(r"```sql\\n(.*?)```", answer, re.DOTALL)',
+        'blocks = re.findall(r"```[a-zA-Z]*\\r?\\n(.*?)```", answer, re.DOTALL)',
         'print(blocks[-1].split(";")[0].strip() if blocks else answer)',
         "````",
         "",
@@ -562,8 +563,9 @@ def _reproduce(languages: list[str], options: CardOptions) -> list[str]:
 
 def _data_licence(card: Path) -> str:
     """Read the license key from a dataset card's front matter."""
-    head = card.read_text(encoding="utf-8").split("---")[1]
-    found = re.search(r"^license:\s*(\S+)\s*$", head, re.MULTILINE)
+    text = card.read_text(encoding="utf-8")
+    front = re.match(r"---\r?\n(.*?)\r?\n---", text, re.DOTALL)
+    found = front and re.search(r"^license:\s*(\S+)\s*$", front[1], re.MULTILINE)
     if not found:
         msg = f"no license in the front matter of {card}"
         raise ValueError(msg)
@@ -574,7 +576,7 @@ def _licence(options: CardOptions) -> list[str]:
     return [
         "## Licence",
         "",
-        f"Weights: {options.licence}.",
+        f"Weights: {WEIGHT_LICENCES.get(options.licence, options.licence)}.",
         *(
             [
                 (
@@ -792,7 +794,7 @@ def _hardness(
         "<details>",
         "<summary>Per language and level</summary>",
         "",
-        *_table(header, [*rows(pooled, "All languages"), *rows(human)]),
+        *_table(header, [*rows(pooled, "All human-checked languages"), *rows(human)]),
         "",
     ]
     if machine:
@@ -866,7 +868,12 @@ def build_card(
         *_others(options.others, full_tuned, ordered),
         *_hardness(
             by_hardness(base, tuned, labels),
-            by_hardness(base, tuned, labels, pooled=True),
+            by_hardness(
+                [p for p in base if p["language"] not in machine_made],
+                [p for p in tuned if p["language"] not in machine_made],
+                labels,
+                pooled=True,
+            ),
             machine_made,
         ),
         *provenance(languages, machine_made),

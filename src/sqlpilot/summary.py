@@ -153,6 +153,19 @@ def paired_interval(a: Sequence[bool], b: Sequence[bool]) -> tuple[float, float]
     return _interval([sum(b[i] - a[i] for i in draw) / size for draw in draws])
 
 
+def clustered_interval(
+    ids: Sequence[int], a: Sequence[bool], b: Sequence[bool]
+) -> tuple[float, float]:
+    """Paired bootstrap interval of b minus a, resampling whole question ids."""
+    rng = random.Random(SEED)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - resampling, not security
+    clusters: dict[int, list[int]] = {}
+    for position, question in enumerate(ids):
+        clusters.setdefault(question, []).append(position)
+    groups = [(len(m), sum(b[i] - a[i] for i in m)) for m in clusters.values()]
+    draws = [rng.choices(groups, k=len(groups)) for _ in range(RESAMPLES)]
+    return _interval([sum(s for _, s in d) / sum(n for n, _ in d) for d in draws])
+
+
 def shared(
     first: list[Prediction], second: list[Prediction]
 ) -> tuple[list[Prediction], list[Prediction]]:
@@ -213,6 +226,20 @@ class HardnessRow:
     interval: tuple[float, float]
 
 
+def _row_interval(
+    keys: list[tuple[str, int]],
+    first: dict[tuple[str, int], bool],
+    second: dict[tuple[str, int], bool],
+    *,
+    clustered: bool,
+) -> tuple[float, float]:
+    a = [first[k] for k in keys]
+    b = [second[k] for k in keys]
+    if clustered:
+        return clustered_interval([i for _, i in keys], a, b)
+    return paired_interval(a, b)
+
+
 def by_hardness(
     first: list[Prediction],
     second: list[Prediction],
@@ -223,7 +250,8 @@ def by_hardness(
     """Per language and level, both accuracies on the questions both files answered.
 
     A question id is its index in the dev file that labels came from. With pooled,
-    one group of rows over every language, named "all".
+    one group of rows over every language, named "all", whose interval resamples
+    question ids so a question's languages stay together.
     """
     right = [
         {(p["language"], p["id"]): p["correct"] for p in predictions}
@@ -252,9 +280,7 @@ def by_hardness(
                         len(keys),
                         sum(right[0][k] for k in keys) / len(keys),
                         sum(right[1][k] for k in keys) / len(keys),
-                        paired_interval(
-                            [right[0][k] for k in keys], [right[1][k] for k in keys]
-                        ),
+                        _row_interval(keys, right[0], right[1], clustered=pooled),
                     )
                 )
     return rows
