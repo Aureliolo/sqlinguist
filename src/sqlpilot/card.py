@@ -60,20 +60,42 @@ SINGLE_TURN_NOTE = (
 SYSTEM_TURN_NOTE = (
     "The system text is the system turn. The user turn is the schema and question."
 )
-MULTISPIDER_NOTE = (
-    "MultiSpider dev (the with_English_value variant: gold SQL, schema and values"
-    " stay English, questions are human post-edited) for {languages}."
+PORTUGUESE_NOTE = (
+    "Portuguese (pt) comes from spider-pt (Marchanjo/spider-pt), machine translation"
+    " plus manual revision."
 )
+MACHINE_NOTE = "are our own machine translation of Spider dev."
+ENGLISH_NOTE = "English (en) is Spider's original text."
+MULTISPIDER_NOTE = (
+    "{languages} come from MultiSpider (Dou et al., 2023), the with_English_value"
+    " variant: gold SQL, schema and values stay English, and the questions are"
+    " human post-edited."
+)
+YAML_WORDS = frozenset({"null", "yes", "no", "true", "false", "on", "off", "y", "n"})
 NAME = "SQLinguist-4B"
 MULTISPIDER = "dreamerdeo/multispider"
 PORTUGUESE = "Marchanjo/spider-pt"
 MULTISPIDER_LANGUAGES = ("en", "de", "es", "fr", "ja", "zh", "vi")
-DATASET_ID = re.compile(r"[\w.-]+(/[\w.-]+)?")
-LICENSE_ID = re.compile(r"[\w.-]+")
+DATASET_ID = re.compile(r"[A-Za-z0-9][\w.-]*(/[\w.-]+)?")
+LICENSE_ID = re.compile(r"[A-Za-z0-9][\w.-]*")
 
 
 def _name(language: str) -> str:
     return f"{DEV_NAMES.get(language, language)} ({language})"
+
+
+def _join(names: list[str]) -> str:
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def _plain_yaml_text(value: str) -> bool:
+    if value.lower() in YAML_WORDS:
+        return False
+    try:
+        _ = float(value)
+    except ValueError:
+        return True
+    return False
 
 
 def _languages(predictions: list[Prediction]) -> list[str]:
@@ -88,6 +110,13 @@ def _same_questions(predictions: list[Prediction], languages: list[str]) -> None
     short = [x for x in languages if ids[x] != union]
     if short:
         msg = f"languages answered different questions: {', '.join(short)}"
+        raise ValueError(msg)
+
+
+def _known_sources(languages: list[str], machine_made: tuple[str, ...]) -> None:
+    known = {*MULTISPIDER_LANGUAGES, "pt", *machine_made}
+    if unknown := [x for x in languages if x not in known]:
+        msg = f"no known source for languages: {', '.join(unknown)}"
         raise ValueError(msg)
 
 
@@ -107,16 +136,15 @@ def _change(first: float, second: float, interval: tuple[float, float]) -> list[
 
 
 def _provenance(languages: list[str], machine_made: tuple[str, ...]) -> list[str]:
-    multi = [x for x in MULTISPIDER_LANGUAGES if x in languages]
+    multi = [x for x in MULTISPIDER_LANGUAGES if x in languages and x != "en"]
     machine = [x for x in languages if x in machine_made]
     parts = [
-        MULTISPIDER_NOTE.format(languages=", ".join(multi)) if multi else "",
-        "Portuguese comes from spider-pt (machine translation plus manual revision)."
-        if "pt" in languages
+        ENGLISH_NOTE if "en" in languages else "",
+        MULTISPIDER_NOTE.format(languages=_join([_name(x) for x in multi]))
+        if multi
         else "",
-        f"{', '.join(machine)} are our own machine translation of Spider dev."
-        if machine
-        else "",
+        PORTUGUESE_NOTE if "pt" in languages else "",
+        f"{_join([_name(x) for x in machine])} {MACHINE_NOTE}" if machine else "",
         "All sets build on Spider (Yu et al., 2018).",
     ]
     return ["## Test sets", "", " ".join(x for x in parts if x), ""]
@@ -143,7 +171,7 @@ def _front_matter(
 ) -> list[str]:
     hf_dataset, licence = options.hf_dataset, options.licence
     for value, pattern in ((hf_dataset, DATASET_ID), (licence, LICENSE_ID)):
-        if not pattern.fullmatch(value):
+        if not (pattern.fullmatch(value) and _plain_yaml_text(value)):
             msg = f"not a valid front matter id: {value!r}"
             raise ValueError(msg)
     adapter = options.adapter
@@ -291,9 +319,9 @@ def _limitations(
             "",
             (
                 "The training rows and these test sets were translated by the same"
-                " service, so the gain on them may partly reflect matching that"
-                " translation style. The human-translated languages are the"
-                " stronger evidence."
+                " service, Adaption's Adaptive Data, so the gain on them may partly"
+                " reflect matching that translation style. The MultiSpider and"
+                " spider-pt sets are the stronger evidence."
             ),
             "",
         ]
@@ -336,6 +364,7 @@ def build_card(
     base, tuned = shared(base, tuned)
     languages = _languages(tuned)
     _same_questions(tuned, languages)
+    _known_sources(languages, machine_made)
     differences = {d.language: d for d in compare(base, tuned)}
     ordered = order(languages, machine_made)
     human = [x for x in ordered if x not in machine_made]

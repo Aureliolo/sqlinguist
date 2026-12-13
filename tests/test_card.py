@@ -180,11 +180,12 @@ def test_the_card_names_the_model_and_where_each_test_set_came_from(
     card = _run(tmp_path, {})
     assert "# SQLinguist-4B:" in card
     assert "- name: SQLinguist-4B" in card
-    assert "MultiSpider dev (the with_English_value variant" in card
-    assert "for en, de." in card
-    assert "it are our own machine translation of Spider dev" in card
-    assert "translated by the same service" in card
-    assert "human-translated languages are the stronger evidence" in card
+    assert "the with_English_value variant" in card
+    assert "English (en) is Spider's original text." in card
+    assert "German (de) come from MultiSpider (Dou et al., 2023)" in card
+    assert "Italian (it) are our own machine translation of Spider dev" in card
+    assert "translated by the same service, Adaption's Adaptive Data" in card
+    assert "MultiSpider and spider-pt sets are the stronger evidence" in card
     assert "(Yu et al., 2018)" in card
     head = card.split("---")[1]
     assert "name: Spider dev de\n      type: dreamerdeo/multispider" in head
@@ -203,7 +204,17 @@ def test_the_train_file_is_read_from_the_training_json_folder(
 
 
 @pytest.mark.parametrize(
-    ("dataset", "licence"), [("x: y #z", "mit"), ("someone/data", "a b")]
+    ("dataset", "licence"),
+    [
+        ("x: y #z", "mit"),
+        ("someone/data", "a b"),
+        ("-", "mit"),
+        ("someone/data", "-"),
+        ("null", "mit"),
+        ("someone/data", "yes"),
+        ("someone/data", "1.0"),
+        ("someone/data", "False"),
+    ],
 )
 def test_front_matter_ids_that_are_not_plain_are_refused(
     tmp_path: Path, dataset: str, licence: str
@@ -241,11 +252,19 @@ def test_languages_with_different_question_ids_are_refused() -> None:
 
 def test_hardness_rows_follow_the_level_order_and_skip_a_missing_level() -> None:
     ids = {"en": range(20), "de": range(20)}
-    labels = ["medium", "extra"] * 10
+    labels = ["extra", "medium"] * 10
     card = build_card(_answers(ids, 4), _answers(ids, 2), labels, {}, _options())
     rows = [x for x in card.splitlines() if x.startswith("| English (en) |")]
     assert [x.split(" | ")[1] for x in rows[1:]] == ["medium", "extra"]
     assert "| hard |" not in card
+
+
+def test_a_language_with_no_known_source_is_refused() -> None:
+    ids = {"en": range(20), "hi": range(20)}
+    with pytest.raises(ValueError, match="no known source for languages: hi"):
+        _ = build_card(
+            _answers(ids, 4), _answers(ids, 2), ["easy"] * 20, {}, _options()
+        )
 
 
 def test_every_interval_cell_is_a_signed_pair() -> None:
