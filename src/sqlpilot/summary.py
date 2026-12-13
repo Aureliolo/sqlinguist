@@ -252,6 +252,13 @@ def by_hardness(
     return rows
 
 
+def order(languages: Sequence[str], machine_made: Sequence[str]) -> list[str]:
+    """Human-translated languages first, then the machine-made ones."""
+    return [x for x in languages if x not in machine_made] + [
+        x for x in languages if x in machine_made
+    ]
+
+
 def percent(value: float) -> str:
     return f"{100 * value:.1f}%"
 

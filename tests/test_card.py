@@ -1,16 +1,21 @@
 """The model card: front matter, tables, training keys, usage, contamination line."""
 
 import json
+import re
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from sqlpilot.card import main
+from sqlpilot.card import CardOptions, build_card, main
 from sqlpilot.pilot import SYSTEM_PROMPT, build_prompt
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
+
+    from sqlpilot.summary import Prediction
 
 EASY = {
     "select": [False, [[0, [0, 1, False], None]]],
@@ -48,6 +53,8 @@ def _run(
     training: dict[str, object],
     train_dbs: Sequence[str] | None = ("train_db",),
     *extra: str,
+    dataset: str = "someone/data",
+    licence: str = "apache-2.0",
 ) -> str:
     dev = tmp_path / "dev.json"
     _ = dev.write_text(
@@ -59,7 +66,7 @@ def _run(
             "".join(json.dumps({"db_id": db}) + "\n" for db in train_dbs),
             encoding="utf-8",
         )
-        training = {**training, "train_file": str(rows)}
+        training = {**training, "train_file": rows.name}
     info = tmp_path / "training.json"
     _ = info.write_text(json.dumps(training), encoding="utf-8")
     out = tmp_path / "card"
@@ -71,11 +78,11 @@ def _run(
         "--training",
         str(info),
         "--hf-dataset",
-        "someone/data",
+        dataset,
         "--model-id",
         "someone/model",
         "--license",
-        "apache-2.0",
+        licence,
         "--out",
         str(out),
         "--machine-made",
@@ -126,18 +133,132 @@ def test_usage_carries_the_pilot_prompt_text(tmp_path: Path) -> None:
     card = _run(tmp_path, {})
     assert SYSTEM_PROMPT in card
     assert build_prompt("{schema}", "{question}") in card.replace("\\n", "\n")
-    assert "inside the user turn" in card
+    assert "The system text is the system turn" in card
+    assert '{"role": "system", "content": SYSTEM_PROMPT}' in card
+    assert 'AutoTokenizer.from_pretrained("someone/model")' in card
+    single = _run(tmp_path, {}, ("train_db",), "--single-turn")
+    assert "inside the user turn" in single
+    assert '{"role": "system"' not in single
     assert '"someone/model", dtype=torch.float16' in card
     assert "THIS_REPOSITORY" not in card
     assert "PeftModel" not in card
     adapter = _run(tmp_path, {}, ("train_db",), "--adapter")
     assert 'PeftModel.from_pretrained(model, "someone/model")' in adapter
+    assert 'AutoTokenizer.from_pretrained("Qwen/Qwen3.5-4B")' in adapter
+
+
+def test_the_card_says_when_base_and_tuned_were_prompted_differently(
+    tmp_path: Path,
+) -> None:
+    assert "prompted in a different format" not in _run(tmp_path, {})
+    assert "prompted in a different format" not in _run(
+        tmp_path, {}, ("train_db",), "--single-turn", "--base-single-turn"
+    )
+    assert "prompted in a different format" in _run(
+        tmp_path, {}, ("train_db",), "--single-turn"
+    )
+
+
+@pytest.mark.parametrize("extra", [(), ("--adapter",), ("--single-turn",)])
+def test_the_usage_snippet_compiles(tmp_path: Path, extra: tuple[str, ...]) -> None:
+    card = _run(tmp_path, {}, ("train_db",), *extra)
+    code = re.search(r"````python\n(.*?)\n````", card, re.DOTALL)
+    assert code
+    _ = compile(code[1], "snippet", "exec")
 
 
 def test_the_card_states_that_no_database_is_shared(tmp_path: Path) -> None:
     card = _run(tmp_path, {})
     assert "appears in the training rows" in card
     assert "Spider only, with SQLite databases only" in card
+    assert "may be in the base model's pretraining" in card
+
+
+def test_the_card_names_the_model_and_where_each_test_set_came_from(
+    tmp_path: Path,
+) -> None:
+    card = _run(tmp_path, {})
+    assert "# SQLinguist-4B:" in card
+    assert "- name: SQLinguist-4B" in card
+    assert "MultiSpider dev (the with_English_value variant" in card
+    assert "for en, de." in card
+    assert "it are our own machine translation of Spider dev" in card
+    assert "translated by the same service" in card
+    assert "human-translated languages are the stronger evidence" in card
+    assert "(Yu et al., 2018)" in card
+    head = card.split("---")[1]
+    assert "name: Spider dev de\n      type: dreamerdeo/multispider" in head
+    assert "name: Spider dev it (machine-translated)\n      type: someone/data" in head
+    assert "config: dev_it" in head
+    assert "spider-dev-" not in head
+
+
+def test_the_train_file_is_read_from_the_training_json_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert "appears in the training rows" in _run(tmp_path, {})
+
+
+@pytest.mark.parametrize(
+    ("dataset", "licence"), [("x: y #z", "mit"), ("someone/data", "a b")]
+)
+def test_front_matter_ids_that_are_not_plain_are_refused(
+    tmp_path: Path, dataset: str, licence: str
+) -> None:
+    with pytest.raises(ValueError, match="front matter id"):
+        _ = _run(tmp_path, {}, dataset=dataset, licence=licence)
+
+
+def _options() -> CardOptions:
+    return CardOptions(("it",), "someone/data", "mit", "someone/model", "disjoint")
+
+
+def _answers(languages: dict[str, range], correct_every: int) -> list[Prediction]:
+    return [
+        {
+            "id": i,
+            "language": language,
+            "prediction": "",
+            "gold": "",
+            "correct": i % correct_every == 0,
+            "seconds": 1.0,
+        }
+        for language, ids in languages.items()
+        for i in ids
+    ]
+
+
+def test_languages_with_different_question_ids_are_refused() -> None:
+    ids = {"en": range(20), "de": range(10), "fr": range(5)}
+    with pytest.raises(ValueError, match="different questions: de, fr"):
+        _ = build_card(
+            _answers(ids, 4), _answers(ids, 2), ["easy"] * 20, {}, _options()
+        )
+
+
+def test_hardness_rows_follow_the_level_order_and_skip_a_missing_level() -> None:
+    ids = {"en": range(20), "de": range(20)}
+    labels = ["medium", "extra"] * 10
+    card = build_card(_answers(ids, 4), _answers(ids, 2), labels, {}, _options())
+    rows = [x for x in card.splitlines() if x.startswith("| English (en) |")]
+    assert [x.split(" | ")[1] for x in rows[1:]] == ["medium", "extra"]
+    assert "| hard |" not in card
+
+
+def test_every_interval_cell_is_a_signed_pair() -> None:
+    ids = {"en": range(20)}
+    card = build_card(_answers(ids, 4), _answers(ids, 2), ["easy"] * 20, {}, _options())
+    cells = re.findall(r"\| (\[[^|]*\]) \|", card)
+    assert len(cells) == 2
+    assert all(re.fullmatch(r"\[[+-]\d+\.\d, [+-]\d+\.\d\]", c) for c in cells)
+
+
+def test_the_card_writer_needs_no_charts_install_until_it_draws() -> None:
+    code = "import sys; sys.modules['matplotlib'] = None; import sqlpilot.card"
+    _ = subprocess.run([sys.executable, "-I", "-c", code], check=True)  # ruff: ignore[subprocess-without-shell-equals-true]
 
 
 @pytest.mark.parametrize(
