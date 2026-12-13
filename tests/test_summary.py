@@ -12,6 +12,7 @@ from sqlpilot.summary import (
     load_hardness,
     main,
     mcnemar,
+    shared,
     summarise,
 )
 
@@ -216,6 +217,23 @@ def test_by_hardness_pairs_questions_by_index_within_a_language() -> None:
         _ = by_hardness(base, tuned, labels[:2])
 
 
+def test_by_hardness_carries_a_paired_interval_of_the_difference() -> None:
+    labels = ["easy"] * 20
+    base = [record(i, "en", correct=False) for i in range(20)]
+    tuned = [record(i, "en", correct=True) for i in range(20)]
+    [row] = by_hardness(base, tuned, labels)
+    assert row.interval == (1.0, 1.0)
+    mixed = [record(i, "en", correct=i % 2 == 0) for i in range(20)]
+    [noisy] = by_hardness(base, mixed, labels)
+    assert noisy.interval[0] < 0.5 < noisy.interval[1]
+
+
+def test_shared_keeps_only_pairs_in_both_files() -> None:
+    first = [record(i, "en", correct=True) for i in range(5)]
+    second = [record(i, "en", correct=True) for i in range(2)]
+    assert shared(first, second) == (first[:2], second)
+
+
 def test_main_compare_by_hardness_prints_the_table(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -227,12 +245,15 @@ def test_main_compare_by_hardness_prints_the_table(
         _ = path.write_text("".join(json.dumps(r) + "\n" for r in rows), "utf-8")
     main(["--compare", *map(str, paths), "--by-hardness", str(dev_json)])
     lines = capsys.readouterr().out.splitlines()
-    table = lines[lines.index("language  hardness  questions  base  tuned") + 1 :]
+    header = (
+        "language  hardness  questions  base  tuned  difference (points)  95% interval"
+    )
+    table = lines[lines.index(header) + 1 :]
     assert table == [
-        "en  easy  1  0.0%  100.0%",
-        "en  medium  1  0.0%  100.0%",
-        "en  hard  1  0.0%  100.0%",
-        "en  extra  1  0.0%  100.0%",
+        "en  easy  1  0.0%  100.0%  +100.0  [+100.0, +100.0]",
+        "en  medium  1  0.0%  100.0%  +100.0  [+100.0, +100.0]",
+        "en  hard  1  0.0%  100.0%  +100.0  [+100.0, +100.0]",
+        "en  extra  1  0.0%  100.0%  +100.0  [+100.0, +100.0]",
     ]
     with pytest.raises(SystemExit):
         main([str(paths[0]), "--by-hardness", str(dev_json)])

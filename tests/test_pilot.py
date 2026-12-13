@@ -752,6 +752,31 @@ def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
         ])
 
 
+def test_main_applies_limit_and_refuses_below_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    write_dev(tmp_path / "data", "en", [("d", f"SELECT {i}") for i in range(30)])
+    target = tmp_path / "data/spider/database/d/d.sqlite"
+    target.parent.mkdir(parents=True)
+    _ = target.write_bytes(db.read_bytes())
+
+    def fake_generator(
+        model: Path | None, *, single_turn: bool
+    ) -> Callable[[list[str]], list[str]]:
+        assert (model, single_turn) == (None, False)
+        return lambda prompts: ["SELECT 1"] * len(prompts)
+
+    monkeypatch.setattr("sqlpilot.pilot.Generator", fake_generator)
+    common = ["--data", str(tmp_path / "data"), "--languages", "en"]
+    main([*common, "--output", str(tmp_path / "out"), "--limit", "4"])
+    written = (tmp_path / "out/predictions-base.jsonl").read_text("utf-8")
+    assert len(written.splitlines()) == 4
+    for bad in ("0", "-1"):
+        with pytest.raises(SystemExit):
+            main([*common, "--output", str(tmp_path / "none"), "--limit", bad])
+    assert not (tmp_path / "none").exists()
+
+
 def test_limit_keeps_the_same_seeded_indices_in_every_language(db: Path) -> None:
     many = [
         Question(i, language, db, f"question {i}", "SELECT name FROM singer")

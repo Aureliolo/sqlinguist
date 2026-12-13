@@ -5,9 +5,12 @@ import json
 from importlib.metadata import version
 from typing import TYPE_CHECKING
 
+import pytest
+
 from sqlpilot.kaggle_cli import (
     SLUG,
     build_script,
+    main,
     pilot_args,
     pull_command,
     push_command,
@@ -102,6 +105,17 @@ def test_push_options_become_pilot_arguments() -> None:
         limit=50,
     )
     assert pilot_args(limited) == ["--limit", "50"]
+
+
+def test_push_refuses_a_limit_below_one_before_pushing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr("sqlpilot.kaggle_cli.subprocess.run", calls.append)
+    for bad in ("0", "-3"):
+        with pytest.raises(SystemExit):
+            main(["push", "--user", "someone", "--limit", bad])
+    assert not calls
 
 
 def test_limit_is_forwarded_to_the_kernel(tmp_path: Path) -> None:

@@ -19,6 +19,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 BASELINE = "en"
+HARDNESS_COLUMNS = (
+    "language  hardness  questions  base  tuned  difference (points)  95% interval"
+)
 RESAMPLES = 2000
 SEED = 0
 LEVELS = ("easy", "medium", "hard", "extra")
@@ -142,6 +145,27 @@ class Difference:
     test: Mcnemar
 
 
+def paired_interval(a: Sequence[bool], b: Sequence[bool]) -> tuple[float, float]:
+    """Paired bootstrap 95% interval of the mean of b minus a."""
+    rng = random.Random(SEED)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - resampling, not security
+    size = len(a)
+    draws = [rng.choices(range(size), k=size) for _ in range(RESAMPLES)]
+    return _interval([sum(b[i] - a[i] for i in draw) / size for draw in draws])
+
+
+def shared(
+    first: list[Prediction], second: list[Prediction]
+) -> tuple[list[Prediction], list[Prediction]]:
+    """Keep only the (language, id) pairs that both files answered."""
+    keys = {(p["language"], p["id"]) for p in first} & {
+        (p["language"], p["id"]) for p in second
+    }
+    return (
+        [p for p in first if (p["language"], p["id"]) in keys],
+        [p for p in second if (p["language"], p["id"]) in keys],
+    )
+
+
 def compare(first: list[Prediction], second: list[Prediction]) -> list[Difference]:
     """Per language, second minus first accuracy with a paired bootstrap interval."""
     right = [
@@ -159,9 +183,6 @@ def compare(first: list[Prediction], second: list[Prediction]) -> list[Differenc
             continue
         a = [right[0][test.language, i] for i in ids]
         b = [right[1][test.language, i] for i in ids]
-        rng = random.Random(SEED)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - resampling, not security
-        draws = [rng.choices(range(len(ids)), k=len(ids)) for _ in range(RESAMPLES)]
-        gaps = [sum(b[i] - a[i] for i in draw) / len(ids) for draw in draws]
         results.append(
             Difference(
                 test.language,
@@ -169,7 +190,7 @@ def compare(first: list[Prediction], second: list[Prediction]) -> list[Differenc
                 sum(a) / len(ids),
                 sum(b) / len(ids),
                 (sum(b) - sum(a)) / len(ids),
-                _interval(gaps),
+                paired_interval(a, b),
                 test,
             )
         )
@@ -189,6 +210,7 @@ class HardnessRow:
     questions: int
     first_accuracy: float
     second_accuracy: float
+    interval: tuple[float, float]
 
 
 def by_hardness(
@@ -222,6 +244,9 @@ def by_hardness(
                         len(keys),
                         sum(right[0][k] for k in keys) / len(keys),
                         sum(right[1][k] for k in keys) / len(keys),
+                        paired_interval(
+                            [right[0][k] for k in keys], [right[1][k] for k in keys]
+                        ),
                     )
                 )
     return rows
@@ -289,7 +314,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.by_hardness:
             lines.extend([
                 "",
-                "language  hardness  questions  base  tuned",
+                HARDNESS_COLUMNS,
                 *(
                     "  ".join([
                         h.language,
@@ -297,6 +322,8 @@ def main(argv: list[str] | None = None) -> None:
                         str(h.questions),
                         _percent(h.first_accuracy),
                         _percent(h.second_accuracy),
+                        _signed(h.second_accuracy - h.first_accuracy),
+                        f"[{_signed(h.interval[0])}, {_signed(h.interval[1])}]",
                     ])
                     for h in by_hardness(base, tuned, load_hardness(args.by_hardness))
                 ),

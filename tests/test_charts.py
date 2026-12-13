@@ -3,6 +3,8 @@
 import json
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from sqlpilot.charts import (
     MACHINE_HATCH,
     accuracy_chart,
@@ -13,6 +15,8 @@ from sqlpilot.charts import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from matplotlib.figure import Figure
 
     from sqlpilot.summary import Prediction
 
@@ -49,12 +53,31 @@ def test_the_accuracy_chart_sets_machine_made_bars_apart_with_a_label() -> None:
     assert [t.get_text() for t in axes.get_xticklabels()] == ["en", "de", "it"]
 
 
+def heights(figure: Figure) -> list[float]:
+    axes: Any = figure.axes[0]
+    return [p.get_height() for p in axes.patches if p.get_width() < 1]
+
+
+def test_the_accuracy_chart_draws_tuned_on_the_right_and_only_shared_questions() -> (
+    None
+):
+    base = rows(4)
+    tuned = [r for r in rows(2) if r["id"] < 10]
+    axes: Any = accuracy_chart(base, tuned, ()).axes[0]
+    bars = [p for p in axes.patches if p.get_width() < 1]
+    assert [p.get_height() for p in bars[:3]] == pytest.approx([30.0] * 3)
+    assert [p.get_height() for p in bars[3:]] == pytest.approx([50.0] * 3)
+
+
 def test_the_hardness_chart_has_a_bar_per_language_and_level() -> None:
     figure = hardness_chart(rows(4), rows(2), LABELS, ("it",))
     axes: Any = figure.axes[0]
     bars = [p for p in axes.patches if p.get_width() < 1]
     assert len(bars) == 12
     assert sum(p.get_hatch() == MACHINE_HATCH for p in bars) == 4
+    assert (min(heights(figure)), max(heights(figure))) == (0, 100)
+    swapped = hardness_chart(rows(2), rows(4), LABELS, ("it",))
+    assert (min(heights(swapped)), max(heights(swapped))) == (-100, 0)
 
 
 def test_the_command_writes_both_pngs(tmp_path: Path) -> None:

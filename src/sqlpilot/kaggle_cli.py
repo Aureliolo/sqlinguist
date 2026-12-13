@@ -134,6 +134,8 @@ def main(argv: list[str] | None = None) -> None:
     _ = pull.add_argument("--user", required=True)
     _ = pull.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "push" and args.limit is not None and args.limit < 1:
+        parser.error("--limit must be at least 1")
     if args.command == "push":
         with tempfile.TemporaryDirectory() as staging:
             stage(Path(staging), args.user, args.dataset, pilot_args(args))

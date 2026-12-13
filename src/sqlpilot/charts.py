@@ -12,7 +12,14 @@ from typing import TYPE_CHECKING, Any, cast
 
 from matplotlib.figure import Figure
 
-from sqlpilot.summary import LEVELS, by_hardness, load, load_hardness, summarise
+from sqlpilot.summary import (
+    LEVELS,
+    by_hardness,
+    load,
+    load_hardness,
+    shared,
+    summarise,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -73,7 +80,7 @@ def accuracy_chart(
     base: list[Prediction], tuned: list[Prediction], machine_made: Sequence[str]
 ) -> Figure:
     """Accuracy per language for base and tuned, with 95% interval whiskers."""
-    rows = [{r.language: r for r in summarise(p)} for p in (base, tuned)]
+    rows = [{r.language: r for r in summarise(p)} for p in shared(base, tuned)]
     languages = _order([x for x in rows[0] if x in rows[1]], machine_made)
     xs = positions(languages, machine_made)
     figure = Figure(figsize=(9, 4.5), layout="constrained")
@@ -113,7 +120,7 @@ def hardness_chart(
     labels: Sequence[str],
     machine_made: Sequence[str],
 ) -> Figure:
-    """Tuned minus base accuracy per Spider hardness level, for each language."""
+    """Tuned minus base accuracy per Spider hardness level, with 95% intervals."""
     rows = by_hardness(base, tuned, labels)
     languages = _order(list(dict.fromkeys(r.language for r in rows)), machine_made)
     xs = positions(languages, machine_made)
@@ -122,15 +129,28 @@ def hardness_chart(
     width = GROUP_WIDTH / len(LEVELS)
     for k, level in enumerate(LEVELS):
         found = {r.language: r for r in rows if r.hardness == level}
+        values = [
+            100 * (found[x].second_accuracy - found[x].first_accuracy)
+            if x in found
+            else math.nan
+            for x in languages
+        ]
+        errors = [
+            [
+                value - 100 * found[x].interval[0] if x in found else 0
+                for x, value in zip(languages, values, strict=True)
+            ],
+            [
+                100 * found[x].interval[1] - value if x in found else 0
+                for x, value in zip(languages, values, strict=True)
+            ],
+        ]
         bars = axes.bar(
             [x + (k - (len(LEVELS) - 1) / 2) * width for x in xs],
-            [
-                100 * (found[x].second_accuracy - found[x].first_accuracy)
-                if x in found
-                else math.nan
-                for x in languages
-            ],
+            values,
             width,
+            yerr=errors,
+            capsize=2,
             color=LEVEL_COLOURS[k],
             label=level,
         )

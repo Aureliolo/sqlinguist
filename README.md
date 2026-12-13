@@ -71,7 +71,7 @@ This prints accuracy per language with a paired bootstrap 95% interval over ques
 English, and the median seconds per question. Seconds are the batch time divided by the batch size, including any failed attempts before a split, and the median covers the same questions as accuracy. The last column counts questions scored wrong because they ran out of GPU memory even alone.
 `--compare` gives per language the tuned minus base accuracy with a paired bootstrap 95% interval, the questions only one model got right and an exact McNemar p.
 
-Add `--by-hardness DEV_JSON` to `--compare` for a table of base and tuned accuracy per language and Spider hardness level (easy, medium, hard, extra), with the question count. `DEV_JSON` is MultiSpider's English `dev.json`, whose parsed `sql` gives the level. Questions are matched by index within a language.
+Add `--by-hardness DEV_JSON` to `--compare` for a table of base and tuned accuracy per language and Spider hardness level (easy, medium, hard, extra), with the question count and a paired bootstrap 95% interval of the difference. `DEV_JSON` is MultiSpider's English dev file, which the pilot downloads to `multispider/with_english_value/dev_en.json` under its `--data` directory, and whose parsed `sql` gives the level. Questions are matched by index within a language.
 
 ```
 uv run pilot-summary --compare out/predictions-base.jsonl out/predictions-tuned.jsonl --by-hardness dev_en.json
@@ -79,7 +79,7 @@ uv run pilot-summary --compare out/predictions-base.jsonl out/predictions-tuned.
 
 ## Charts
 
-The charts need matplotlib, which is in the `charts` dependency group (synced by default). One command writes `accuracy.png` (base and tuned per language with 95% interval whiskers) and `hardness.png` (tuned minus base per hardness level for each language). Languages given in `--machine-made` (default `it,hi`) are hatched, grouped after a gap and labelled machine-translated.
+The charts need matplotlib, which is in the `charts` dependency group (synced by default). One command writes `accuracy.png` (base and tuned per language on the questions both files answered, with 95% interval whiskers) and `hardness.png` (tuned minus base per hardness level for each language, with paired 95% interval whiskers). Languages given in `--machine-made` (default `it,hi`) are hatched, grouped after a gap and labelled machine-translated.
 
 ```
 uv run pilot-charts out/predictions-base.jsonl out/predictions-tuned.jsonl --dev-json dev_en.json --out charts
