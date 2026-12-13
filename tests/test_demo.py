@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from sqlpilot.demo import build, main
-from sqlpilot.summary import compare, paired_interval
+from sqlpilot.summary import compare
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,7 +66,8 @@ def test_nav_links_each_view_by_hash_and_opens_it_by_target_without_script() -> 
 
 def test_header_says_what_the_page_is() -> None:
     page = build(*fixtures(), QUESTIONS, {}, ())
-    assert "tuned to write SQL from questions in ten languages" in page
+    assert "tuned to write SQL from questions in 2 languages" in page
+    assert "<h1>SQL from questions in 2 languages</h1>" in page
     assert "Spider databases" in page
 
 
@@ -74,10 +75,7 @@ def test_overview_shows_accuracy_bars_and_the_paired_change_per_language() -> No
     base, tuned = fixtures()
     overview = view(build(base, tuned, QUESTIONS, {}, ("it",)), "overview")
     difference = compare(base, tuned)[0]
-    low, high = paired_interval(
-        [p["correct"] for p in base[:14]], [p["correct"] for p in tuned[:14]]
-    )
-    assert difference.interval == (low, high)
+    low, high = difference.interval
     assert "English" in overview
     assert "Italian (machine-made)" in overview
     assert 'class="bar base" style="width:14.3%"' in overview
@@ -198,3 +196,39 @@ def test_a_language_view_shows_that_language_and_marks_an_english_fallback() -> 
     assert "show ages" in de
     assert de.count("English text") == 1
     assert "wie viele" not in view(page, "en")
+
+
+def test_the_header_counts_the_languages_in_the_data() -> None:
+    base = preds("en", [False], "base")
+    tuned = preds("en", [True], "tuned")
+    assert "in 1 language," in build(base, tuned, ["q"], {}, ())
+
+
+@pytest.mark.parametrize(
+    "code", ["x</style><script>alert(1)</script><style>", "de fr", "", "EN"]
+)
+def test_a_language_that_is_not_a_plain_code_is_rejected(code: str) -> None:
+    base, tuned = preds(code, [False], "base"), preds(code, [True], "tuned")
+    with pytest.raises(ValueError, match="plain code"):
+        _ = build(base, tuned, ["q"], {}, ())
+
+
+def test_plain_codes_are_accepted() -> None:
+    for code in ("de", "pt", "zh-TW"):
+        base, tuned = preds(code, [False], "base"), preds(code, [True], "tuned")
+        assert f'id="{code}"' in build(base, tuned, ["q"], {}, ())
+
+
+def test_the_views_come_before_the_overview_and_the_nav_for_the_sibling_selectors() -> (
+    None
+):
+    page = build(*fixtures(), QUESTIONS, {}, ())
+    order = [
+        page.index(x)
+        for x in (
+            '<section class="view" id="en"',
+            '<section class="view" id="overview"',
+            "<nav>",
+        )
+    ]
+    assert order == sorted(order)

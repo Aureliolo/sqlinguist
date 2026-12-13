@@ -9,6 +9,7 @@ there shows the English text, marked.
 
 import argparse
 import json
+import re
 import tempfile
 from html import escape
 from pathlib import Path
@@ -23,10 +24,11 @@ if TYPE_CHECKING:
 
     from sqlpilot.summary import Difference, Prediction
 
+CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]{2,4})?")
 WINS = 8
 FAILURES = 2
 INTRO = (
-    "A 4B model tuned to write SQL from questions in ten languages, scored by"
+    "A 4B model tuned to write SQL from questions in {count}, scored by"
     " running its SQL on the Spider databases. Base is the model before tuning."
 )
 STYLE = """
@@ -74,6 +76,9 @@ h2 { margin: 0 0 6px; font-size: 14px; }
 .ex div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ex b { display: inline-block; width: 4.5em; }
 .tag { color: #c00; font-weight: bold; }
+@media (max-width: 700px) {
+  .rows { grid-template-columns: 5.5em minmax(40px, 1fr) 6em 8em; gap: 5px 6px; }
+}
 """
 RULE = """
 #N:target ~ nav a[href="#N"] { background: #1f5fbf; color: #fff; }
@@ -199,6 +204,10 @@ def build(
     translated maps a language to its questions by id, else english is used.
     """
     differences = compare(base, tuned)
+    for d in differences:
+        if not CODE.fullmatch(d.language):
+            msg = f"language {d.language!r} is not a plain code like de or zh-TW"
+            raise ValueError(msg)
     out_of_range = sorted({
         p["id"] for p in shared(base, tuned)[0] if not 0 <= p["id"] < len(english)
     })
@@ -216,6 +225,7 @@ def build(
     tabs = "".join(
         f'<a href="#{_text(n)}">{_text(_tab(n, machine_made))}</a>' for n in names
     )
+    count = f"{len(differences)} language{'' if len(differences) == 1 else 's'}"
     rules = "".join(RULE.replace("N", n) for n in names[1:])
     views = [
         "".join([
@@ -239,7 +249,8 @@ def build(
         '<!doctype html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         f"<title>Base against tuned</title><style>{STYLE}{rules}</style></head><body>",
-        f"<header><h1>SQL from questions in ten languages</h1><p>{INTRO}</p></header>",
+        f"<header><h1>SQL from questions in {count}</h1>",
+        f"<p>{INTRO.format(count=count)}</p></header>",
         f"{''.join(views)}{overview}<nav>{tabs}</nav></body></html>\n",
     ])
 
