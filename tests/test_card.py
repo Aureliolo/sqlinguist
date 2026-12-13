@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sqlpilot.card import CardOptions, build_card, main
+from sqlpilot.card import CardOptions, build_card, main, provenance
 from sqlpilot.pilot import SYSTEM_PROMPT, build_prompt
 
 if TYPE_CHECKING:
@@ -182,8 +182,8 @@ def test_the_card_names_the_model_and_where_each_test_set_came_from(
     assert "- name: SQLinguist-4B" in card
     assert "the with_English_value variant" in card
     assert "English (en) is Spider's original text." in card
-    assert "German (de) come from MultiSpider (Dou et al., 2023)" in card
-    assert "Italian (it) are our own machine translation of Spider dev" in card
+    assert "German (de) comes from MultiSpider (Dou et al., 2023)" in card
+    assert "Italian (it) is our own machine translation of Spider dev" in card
     assert "translated by the same service, Adaption's Adaptive Data" in card
     assert "MultiSpider and spider-pt sets are the stronger evidence" in card
     assert "(Yu et al., 2018)" in card
@@ -192,6 +192,16 @@ def test_the_card_names_the_model_and_where_each_test_set_came_from(
     assert "name: Spider dev it (machine-translated)\n      type: someone/data" in head
     assert "config: dev_it" in head
     assert "spider-dev-" not in head
+
+
+def test_test_set_verbs_and_names_follow_the_number_of_languages() -> None:
+    one = " ".join(provenance(["de", "it"], ("it",)))
+    assert "German (de) comes from" in one
+    assert "Italian (it) is our own" in one
+    many = " ".join(provenance(["de", "fr", "it", "hi"], ("it", "hi")))
+    assert "German (de) and French (fr) come from" in many
+    assert "Italian (it) and Hindi (hi, Devanagari) are our own" in many
+    assert "(Devanagari) (hi)" not in many
 
 
 def test_the_train_file_is_read_from_the_training_json_folder(

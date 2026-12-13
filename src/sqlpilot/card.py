@@ -64,10 +64,10 @@ PORTUGUESE_NOTE = (
     "Portuguese (pt) comes from spider-pt (Marchanjo/spider-pt), machine translation"
     " plus manual revision."
 )
-MACHINE_NOTE = "are our own machine translation of Spider dev."
+MACHINE_NOTE = "{verb} our own machine translation of Spider dev."
 ENGLISH_NOTE = "English (en) is Spider's original text."
 MULTISPIDER_NOTE = (
-    "{languages} come from MultiSpider (Dou et al., 2023), the with_English_value"
+    "{languages} {verb} from MultiSpider (Dou et al., 2023), the with_English_value"
     " variant: gold SQL, schema and values stay English, and the questions are"
     " human post-edited."
 )
@@ -81,7 +81,9 @@ LICENSE_ID = re.compile(r"[A-Za-z0-9][\w.-]*")
 
 
 def _name(language: str) -> str:
-    return f"{DEV_NAMES.get(language, language)} ({language})"
+    name = DEV_NAMES.get(language, language)
+    base, _, script = name.removesuffix(")").partition(" (")
+    return f"{base} ({language}, {script})" if script else f"{base} ({language})"
 
 
 def _join(names: list[str]) -> str:
@@ -135,16 +137,22 @@ def _change(first: float, second: float, interval: tuple[float, float]) -> list[
     ]
 
 
-def _provenance(languages: list[str], machine_made: tuple[str, ...]) -> list[str]:
+def provenance(languages: list[str], machine_made: tuple[str, ...]) -> list[str]:
     multi = [x for x in MULTISPIDER_LANGUAGES if x in languages and x != "en"]
     machine = [x for x in languages if x in machine_made]
     parts = [
         ENGLISH_NOTE if "en" in languages else "",
-        MULTISPIDER_NOTE.format(languages=_join([_name(x) for x in multi]))
+        MULTISPIDER_NOTE.format(
+            languages=_join([_name(x) for x in multi]),
+            verb="comes" if len(multi) == 1 else "come",
+        )
         if multi
         else "",
         PORTUGUESE_NOTE if "pt" in languages else "",
-        f"{_join([_name(x) for x in machine])} {MACHINE_NOTE}" if machine else "",
+        f"{_join([_name(x) for x in machine])} "
+        + MACHINE_NOTE.format(verb="is" if len(machine) == 1 else "are")
+        if machine
+        else "",
         "All sets build on Spider (Yu et al., 2018).",
     ]
     return ["## Test sets", "", " ".join(x for x in parts if x), ""]
@@ -457,7 +465,7 @@ def build_card(
     body += [
         "![Change by hardness level](hardness.png)",
         "",
-        *_provenance(languages, machine_made),
+        *provenance(languages, machine_made),
         *_training(training),
         *_usage(options.model_id, adapter=adapter, single_turn=options.single_turn),
         *_limitations(languages, machine_made, options.disjoint),
