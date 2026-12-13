@@ -2,12 +2,14 @@
 
 Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH] [--languages en,de]
                          [--extra LANG=PATH] [--resume PATH] [--single-turn] [--limit N]
-       pilot-kaggle pull --user NAME --out DIR
+                         [--slug SLUG]
+       pilot-kaggle pull --user NAME --out DIR [--slug SLUG]
 Needs KAGGLE_API_TOKEN in the environment.
 """
 
 import argparse
 import json
+import re
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs the fixed kaggle command
 import sys
 import tempfile
@@ -19,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 SLUG = "adaption-sql-pilot"
+SLUG_PATTERN = re.compile(r"(?=.{5,50}$)[a-z0-9]+(-[a-z0-9]+)*")
 SCRIPT = "pilot.py"
 # The console script from the same environment, so the right kaggle always runs.
 KAGGLE = str(Path(sys.executable).parent / "kaggle")
@@ -56,10 +59,11 @@ def stage(
     user: str,
     datasets: Sequence[str] = (),
     pilot_args: Sequence[str] = (),
+    slug: str = SLUG,
 ) -> None:
     metadata = {
-        "id": f"{user}/{SLUG}",
-        "title": SLUG.replace("-", " "),
+        "id": f"{user}/{slug}",
+        "title": slug.replace("-", " "),
         "code_file": SCRIPT,
         "language": "python",
         "kernel_type": "script",
@@ -86,15 +90,25 @@ def push_command(directory: Path) -> list[str]:
     ]
 
 
-def pull_command(user: str, out: Path) -> list[str]:
+def pull_command(user: str, out: Path, slug: str = SLUG) -> list[str]:
     return [
         KAGGLE,
         "kernels",
         "output",
-        f"{user}/{SLUG}",
+        f"{user}/{slug}",
         "-p",
         str(out),
     ]
+
+
+def slug_arg(value: str) -> str:
+    if not SLUG_PATTERN.fullmatch(value):
+        message = (
+            f"invalid slug {value!r}: use 5 to 50 lowercase letters, digits"
+            " and single hyphens"
+        )
+        raise argparse.ArgumentTypeError(message)
+    return value
 
 
 def pilot_args(args: argparse.Namespace) -> list[str]:
@@ -130,7 +144,9 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="system text in the user turn, for a train-raw.jsonl model",
     )
+    _ = push.add_argument("--slug", type=slug_arg, default=SLUG)
     pull = commands.add_parser("pull")
+    _ = pull.add_argument("--slug", type=slug_arg, default=SLUG)
     _ = pull.add_argument("--user", required=True)
     _ = pull.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -138,10 +154,10 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--limit must be at least 1")
     if args.command == "push":
         with tempfile.TemporaryDirectory() as staging:
-            stage(Path(staging), args.user, args.dataset, pilot_args(args))
+            stage(Path(staging), args.user, args.dataset, pilot_args(args), args.slug)
             _ = subprocess.run(push_command(Path(staging)), check=True)  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
     else:
-        _ = subprocess.run(pull_command(args.user, args.out), check=True)  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
+        _ = subprocess.run(pull_command(args.user, args.out, args.slug), check=True)  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
 
 
 if __name__ == "__main__":

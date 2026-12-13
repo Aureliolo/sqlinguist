@@ -3,7 +3,7 @@
 import argparse
 import json
 from importlib.metadata import version
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
@@ -16,9 +16,6 @@ from sqlpilot.kaggle_cli import (
     push_command,
     stage,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_the_script_is_one_self_contained_file() -> None:
@@ -121,3 +118,56 @@ def test_push_refuses_a_limit_below_one_before_pushing(
 def test_limit_is_forwarded_to_the_kernel(tmp_path: Path) -> None:
     stage(tmp_path, "someone", [], ["--limit", "50"])
     assert "    main(['--limit', '50'])" in (tmp_path / "pilot.py").read_text("utf-8")
+
+
+def test_push_slug_names_the_kernel_id_and_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[dict[str, str]] = []
+
+    def fake_run(command: list[str], *, check: bool) -> None:
+        assert check
+        path = Path(command[command.index("-p") + 1])
+        seen.append(json.loads((path / "kernel-metadata.json").read_text("utf-8")))
+
+    monkeypatch.setattr("sqlpilot.kaggle_cli.subprocess.run", fake_run)
+    main(["push", "--user", "someone", "--slug", "sqlinguist-tuned"])
+    assert seen[0]["id"] == "someone/sqlinguist-tuned"
+    assert seen[0]["title"] == "sqlinguist tuned"
+
+
+def test_pull_slug_asks_kaggle_for_that_kernel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command: list[str], *, check: bool) -> None:
+        assert check
+        calls.append(command)
+
+    monkeypatch.setattr("sqlpilot.kaggle_cli.subprocess.run", fake_run)
+    main([
+        "pull",
+        "--user",
+        "someone",
+        "--out",
+        str(tmp_path),
+        "--slug",
+        "sqlinguist-tuned",
+    ])
+    assert "someone/sqlinguist-tuned" in calls[0]
+
+
+@pytest.mark.parametrize("bad", ["Bad_Slug", "abcd", "a--bcde", "-abcde", "x" * 51])
+def test_a_bad_slug_exits_and_stages_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, bad: str
+) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr("sqlpilot.kaggle_cli.subprocess.run", calls.append)
+    for argv in (
+        ["push", "--user", "someone", "--slug", bad],
+        ["pull", "--user", "someone", "--out", str(tmp_path), "--slug", bad],
+    ):
+        with pytest.raises(SystemExit):
+            main(argv)
+    assert not calls
