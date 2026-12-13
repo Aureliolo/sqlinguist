@@ -110,6 +110,29 @@ def test_push_refuses_a_path_git_bash_rewrote(
     assert ran == []
 
 
+@pytest.mark.parametrize(
+    ("argv", "message", "hinted"),
+    [
+        (["--extra", "it"], "LANG=PATH", False),
+        (["--model", "kaggle/input/x"], "not an absolute path", False),
+        (["--model", "C:\\Git\\kaggle\\input\\x"], "not an absolute path", True),
+    ],
+)
+def test_push_hints_at_git_bash_only_for_a_rewritten_path(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    message: str,
+    *,
+    hinted: bool,
+) -> None:
+    with pytest.raises(SystemExit):
+        _push(monkeypatch, argv, [], [])
+    err = capsys.readouterr().err
+    assert message in err
+    assert ("MSYS_NO_PATHCONV=1" in err) is hinted
+
+
 def test_push_stages_kaggle_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     staged: list[Path] = []
     ran: list[list[str]] = []

@@ -76,7 +76,7 @@ h2 { margin: 0 0 6px; font-size: 14px; }
 .ex div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ex b { display: inline-block; width: 4.5em; }
 .tag { color: #c00; font-weight: bold; }
-@media (max-width: 700px) {
+@media (max-width: 760px) {
   .rows { grid-template-columns: 5.5em minmax(40px, 1fr) 6em 8em; gap: 5px 6px; }
 }
 """
@@ -87,7 +87,7 @@ RULE = """
 
 def _label(language: str, machine_made: Sequence[str]) -> str:
     name = NAMES.get(language, language)
-    return f"{name} (machine-made)" if language in machine_made else name
+    return f"{name} (machine-translated)" if language in machine_made else name
 
 
 def _tab(name: str, machine_made: Sequence[str]) -> str:
@@ -289,6 +289,9 @@ def main(argv: list[str] | None = None) -> None:
         for language in dict.fromkeys(p["language"] for p in base)
         if language != "en"
     ]
+    odd = [x for x in languages if not CODE.fullmatch(x)]
+    if odd:
+        parser.error(f"language {odd[0]!r} is not a plain code like de or zh-TW")
     unknown = [x for x in languages if x not in local and x not in LANGUAGES]
     if unknown:
         parser.error(f"no dev file for {','.join(unknown)}: add --extra LANG=PATH")

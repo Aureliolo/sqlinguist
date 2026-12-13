@@ -55,7 +55,7 @@ def test_nav_links_each_view_by_hash_and_opens_it_by_target_without_script() -> 
     assert len(re.findall(r'<section class="view"', page)) == 3
     for name in ("overview", "en", "it"):
         assert f'<a href="#{name}">' in page
-    assert '<a href="#it">Italian (machine-made)</a>' in page
+    assert '<a href="#it">Italian (machine-translated)</a>' in page
     assert '<a href="#en">English</a>' in page
     assert ".view:target { display: block; }" in page
     assert ".view:target ~ #overview { display: none; }" in page
@@ -77,7 +77,7 @@ def test_overview_shows_accuracy_bars_and_the_paired_change_per_language() -> No
     difference = compare(base, tuned)[0]
     low, high = difference.interval
     assert "English" in overview
-    assert "Italian (machine-made)" in overview
+    assert "Italian (machine-translated)" in overview
     assert 'class="bar base" style="width:14.3%"' in overview
     assert 'class="bar tuned" style="width:78.6%"' in overview
     assert "14.3% to 78.6%" in overview
@@ -155,10 +155,44 @@ def test_main_writes_a_page(tmp_path: Path) -> None:
         "it",
     ])
     page = (tmp_path / "out" / "index.html").read_text(encoding="utf-8")
-    assert "Italian (machine-made)" in page
+    assert "Italian (machine-translated)" in page
     assert "http" not in page
     assert "domanda 0" in view(page, "it")
     assert "question" not in view(page, "it").replace("<b>question</b>", "")
+
+
+def test_the_narrow_layout_starts_before_the_overview_columns_are_cut() -> None:
+    assert "@media (max-width: 760px)" in build(*fixtures(), QUESTIONS, {}, ())
+
+
+def test_the_page_says_machine_translated_not_machine_made() -> None:
+    page = build(*fixtures(), QUESTIONS, {}, ("it",))
+    assert "machine-translated" in page
+    assert "machine-made" not in page
+
+
+def test_an_odd_language_code_is_a_usage_error_not_a_traceback(tmp_path: Path) -> None:
+    rows = preds("en", [True] * 3, "base") + preds("EN", [True] * 3, "base")
+    for name in ("base", "tuned"):
+        _ = (tmp_path / f"{name}.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows), encoding="utf-8"
+        )
+    dev = tmp_path / "dev.json"
+    _ = dev.write_text(
+        json.dumps([{"question": q} for q in QUESTIONS]), encoding="utf-8"
+    )
+    with pytest.raises(SystemExit) as caught:
+        main([
+            str(tmp_path / "base.jsonl"),
+            str(tmp_path / "tuned.jsonl"),
+            "--dev-json",
+            str(dev),
+            "--out",
+            str(tmp_path / "out"),
+            "--extra",
+            f"EN={dev}",
+        ])
+    assert caught.value.code == 2
 
 
 def test_a_language_without_a_dev_source_is_a_clear_error(tmp_path: Path) -> None:

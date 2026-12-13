@@ -26,6 +26,7 @@ SCRIPT = "pilot.py"
 # The console script from the same environment, so the right kaggle always runs.
 KAGGLE = str(Path(sys.executable).parent / "kaggle")
 HINT = "Set MSYS_NO_PATHCONV=1 when running from Git Bash."
+REWRITTEN = re.compile(r"[A-Za-z]:[\\/].*kaggle[\\/]")
 MAIN_CALL = "    main()\n"
 IMPORT_LINE = "from sqlpilot.execacc import execution_match\n"
 
@@ -130,13 +131,15 @@ def pilot_args(args: argparse.Namespace) -> list[str]:
 def kernel_path_errors(args: argparse.Namespace) -> list[str]:
     """Git Bash rewrites /kaggle/... into a Windows path before argparse sees it."""
     extra = cast("list[str]", args.extra)
+    errors = [f"--extra {x!r} needs the shape LANG=PATH" for x in extra if "=" not in x]
     given = [
         ("--model", args.model),
         ("--resume", args.resume),
-        *(("--extra", value.partition("=")[2]) for value in extra),
+        *(("--extra", x.partition("=")[2]) for x in extra if "=" in x),
     ]
-    return [
-        f"{flag} path {value!r} is not an absolute path under /kaggle/. " + HINT
+    return errors + [
+        f"{flag} path {value!r} is not an absolute path under /kaggle/."
+        + (" " + HINT if REWRITTEN.match(value) else "")
         for flag, value in given
         if value is not None and not value.startswith("/kaggle/")
     ]
