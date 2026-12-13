@@ -71,6 +71,8 @@ def _run(
         str(info),
         "--hf-dataset",
         "someone/data",
+        "--model-id",
+        "someone/model",
         "--license",
         "apache-2.0",
         "--out",
@@ -124,8 +126,11 @@ def test_usage_carries_the_pilot_prompt_text(tmp_path: Path) -> None:
     assert SYSTEM_PROMPT in card
     assert build_prompt("{schema}", "{question}") in card.replace("\\n", "\n")
     assert "inside the user turn" in card
+    assert '"someone/model", dtype=torch.float16' in card
+    assert "THIS_REPOSITORY" not in card
     assert "PeftModel" not in card
-    assert "PeftModel" in _run(tmp_path, {}, None, "--adapter")
+    adapter = _run(tmp_path, {}, None, "--adapter")
+    assert 'PeftModel.from_pretrained(model, "someone/model")' in adapter
 
 
 @pytest.mark.parametrize(

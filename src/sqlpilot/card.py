@@ -116,19 +116,19 @@ def _front_matter(
     return [*lines, "---", ""]
 
 
-def _usage(*, adapter: bool) -> list[str]:
+def _usage(model_id: str, *, adapter: bool) -> list[str]:
     template = build_prompt("{schema}", "{question}")
     load_lines = (
         [
             "model = AutoModelForCausalLM.from_pretrained(",
             f'    "{MODEL_ID}", dtype=torch.float16, device_map="auto"',
             ")",
-            'model = PeftModel.from_pretrained(model, "THIS_REPOSITORY_ID")',
+            f'model = PeftModel.from_pretrained(model, "{model_id}")',
         ]
         if adapter
         else [
             "model = AutoModelForCausalLM.from_pretrained(",
-            '    "THIS_REPOSITORY_ID", dtype=torch.float16, device_map="auto"',
+            f'    "{model_id}", dtype=torch.float16, device_map="auto"',
             ")",
         ]
     )
@@ -161,10 +161,7 @@ def _usage(*, adapter: bool) -> list[str]:
         "print(tokenizer.decode(new, skip_special_tokens=True))",
         "````",
         "",
-        (
-            "Replace THIS_REPOSITORY_ID with the id of this repository. The model"
-            " answers with one SQL query inside a sql code block."
-        ),
+        "The model answers with one SQL query inside a sql code block.",
         "",
     ]
 
@@ -232,6 +229,7 @@ class CardOptions:
     machine_made: tuple[str, ...]
     hf_dataset: str
     licence: str
+    model_id: str
     disjoint: str | None
     adapter: bool = False
 
@@ -342,7 +340,7 @@ def build_card(
         "![Change by hardness level](hardness.png)",
         "",
         *_training(training),
-        *_usage(adapter=adapter),
+        *_usage(options.model_id, adapter=adapter),
         *_limitations(languages, machine_made, options.disjoint),
     ]
     front = _front_matter(
@@ -363,6 +361,7 @@ def main(argv: list[str] | None = None) -> None:
     _ = parser.add_argument("--training", type=Path, required=True)
     _ = parser.add_argument("--hf-dataset", required=True)
     _ = parser.add_argument("--license", required=True)
+    _ = parser.add_argument("--model-id", required=True)
     _ = parser.add_argument("--out", type=Path, required=True)
     _ = parser.add_argument(
         "--machine-made",
@@ -382,6 +381,7 @@ def main(argv: list[str] | None = None) -> None:
             args.machine_made,
             args.hf_dataset,
             args.license,
+            args.model_id,
             _disjoint(args.dev_json, training),
             adapter=args.adapter,
         ),
