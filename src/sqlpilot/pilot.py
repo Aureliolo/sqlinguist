@@ -6,12 +6,14 @@ identical to the benchmark's 1,034 validation questions, with the same gold SQL 
 db_id. It differs in the extraction, which keeps the first statement, and in batched
 FP16 decoding.
 
-Usage: python pilot.py [--batch-size N] [--output DIR] [--model DIR] [--languages en,de]
-       [--extra LANG=FILE] [--resume FILE] [--single-turn] [--limit N]
+Usage: python pilot.py [--batch-size N] [--output DIR] [--model DIR | --hub-model ID]
+       [--languages en,de] [--extra LANG=FILE] [--resume FILE] [--single-turn]
+       [--limit N]
 --limit scores the same N seeded-random question indices in every language and run.
 It scores one model: the base model, a PEFT LoRA adapter directory or a full model
-directory. It appends to DIR/predictions-NAME.jsonl after every batch and resumes from
-that file, or from --resume, which must carry the same name.
+directory, or a Hub causal LM by id (--hub-model). It appends to
+DIR/predictions-NAME.jsonl after every batch and resumes from that file, or from
+--resume, which must carry the same name.
 """
 
 import argparse
@@ -215,6 +217,7 @@ class Generator:
         max_new_tokens: int = 2048,
         *,
         single_turn: bool = False,
+        hub_model: str | None = None,
     ) -> None:
         super().__init__()
         self._single_turn = single_turn
@@ -223,22 +226,30 @@ class Generator:
             if model_dir and (model_dir / "adapter_config.json").exists()
             else None
         )
-        model_id = str(model_dir) if model_dir and not adapter else MODEL_ID
+        model_id = hub_model or (
+            str(model_dir) if model_dir and not adapter else MODEL_ID
+        )
         # Imported here so the local gate never needs torch or transformers.
         self._torch = importlib.import_module("torch")
         transformers = importlib.import_module("transformers")
         self._tokenizer = transformers.AutoTokenizer.from_pretrained(
             model_id, padding_side="left"
         )
-        model = transformers.AutoModelForImageTextToText.from_pretrained(
-            model_id, dtype=self._torch.float16
-        )
+        if hub_model is not None:
+            # Spreads a 7B model over both T4s.
+            model = transformers.AutoModelForCausalLM.from_pretrained(
+                model_id, dtype=self._torch.float16, device_map="auto"
+            )
+        else:
+            model = transformers.AutoModelForImageTextToText.from_pretrained(
+                model_id, dtype=self._torch.float16
+            )
         if adapter:
             peft = importlib.import_module("peft")
             wrapped = peft.PeftModel.from_pretrained(model, str(adapter))
             self._check_adapter(adapter, wrapped)
             model = wrapped.merge_and_unload()
-        self._model = model.to("cuda").eval()
+        self._model = (model if hub_model is not None else model.to("cuda")).eval()
         self._max_new_tokens = max_new_tokens
 
     @staticmethod
@@ -420,7 +431,9 @@ def check_paths(model: Path | None, resume: Path | None, extra: list[str]) -> No
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("--batch-size", type=int, default=16)
-    _ = parser.add_argument("--model", type=Path, help="adapter or full model dir")
+    source = parser.add_mutually_exclusive_group()
+    _ = source.add_argument("--model", type=Path, help="adapter or full model dir")
+    _ = source.add_argument("--hub-model", help="Hugging Face causal LM id")
     _ = parser.add_argument(
         "--languages", type=lambda x: tuple(x.split(",")), default=LANGUAGES
     )
@@ -455,16 +468,23 @@ def main(argv: list[str] | None = None) -> None:
     if args.limit is not None:
         questions = limit_questions(questions, args.limit)
     args.output.mkdir(parents=True, exist_ok=True)
-    output = (
-        args.output / f"predictions-{args.model.name if args.model else 'base'}.jsonl"
+    name = (
+        args.model.name
+        if args.model
+        else args.hub_model.rsplit("/", maxsplit=1)[-1]
+        if args.hub_model
+        else "base"
     )
+    output = args.output / f"predictions-{name}.jsonl"
     if args.resume:
         if args.resume.name != output.name:
             msg = f"{args.resume.name} is not the predictions file of {output.name}"
             raise ValueError(msg)
         if not output.exists():
             _ = shutil.copyfile(args.resume, output)
-    generator = Generator(args.model, single_turn=args.single_turn)
+    generator = Generator(
+        args.model, single_turn=args.single_turn, hub_model=args.hub_model
+    )
     run(questions, generator, output, args.batch_size)
 
 

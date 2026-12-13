@@ -167,6 +167,7 @@ def test_push_stages_kaggle_paths(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_push_options_become_pilot_arguments() -> None:
     parsed = argparse.Namespace(
         model="/m",
+        hub_model=None,
         languages="en,it",
         resume="/r",
         extra=["it=/x", "hi=/y"],
@@ -179,6 +180,7 @@ def test_push_options_become_pilot_arguments() -> None:
     ]  # fmt: skip
     empty = argparse.Namespace(
         model=None,
+        hub_model=None,
         languages=None,
         resume=None,
         extra=[],
@@ -188,6 +190,7 @@ def test_push_options_become_pilot_arguments() -> None:
     assert pilot_args(empty) == []
     limited = argparse.Namespace(
         model=None,
+        hub_model=None,
         languages=None,
         resume=None,
         extra=[],
@@ -195,6 +198,23 @@ def test_push_options_become_pilot_arguments() -> None:
         limit=50,
     )
     assert pilot_args(limited) == ["--limit", "50"]
+
+
+def test_push_stages_a_hub_model_and_refuses_it_with_model() -> None:
+    parsed = argparse.Namespace(
+        model=None,
+        hub_model="org/Some-7B",
+        languages=None,
+        resume=None,
+        extra=[],
+        single_turn=False,
+        limit=300,
+    )
+    assert pilot_args(parsed) == ["--hub-model", "org/Some-7B", "--limit", "300"]
+    with pytest.raises(SystemExit):
+        main([
+            "push", "--user", "u", "--model", "/kaggle/input/m", "--hub-model", "a/b",
+        ])  # fmt: skip
 
 
 def test_push_refuses_a_limit_below_one_before_pushing(

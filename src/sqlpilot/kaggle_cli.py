@@ -1,8 +1,8 @@
 """Push the pilot as a Kaggle kernel on a T4 with internet, and pull its output.
 
-Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH] [--languages en,de]
-                         [--extra LANG=PATH] [--resume PATH] [--single-turn] [--limit N]
-                         [--slug SLUG] [--public]
+Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH | --hub-model ID]
+                         [--languages en,de] [--extra LANG=PATH] [--resume PATH]
+                         [--single-turn] [--limit N] [--slug SLUG] [--public]
        pilot-kaggle pull --user NAME --out DIR [--slug SLUG]
 Needs KAGGLE_API_TOKEN in the environment.
 """
@@ -119,6 +119,7 @@ def slug_arg(value: str) -> str:
 def pilot_args(args: argparse.Namespace) -> list[str]:
     options: dict[str, str | None] = {
         "--model": args.model,
+        "--hub-model": args.hub_model,
         "--languages": args.languages,
         "--resume": args.resume,
         "--limit": None if args.limit is None else str(args.limit),
@@ -154,7 +155,9 @@ def main(argv: list[str] | None = None) -> None:
     push = commands.add_parser("push")
     _ = push.add_argument("--user", required=True)
     _ = push.add_argument("--dataset", action="append", default=[], help="USER/SLUG")
-    _ = push.add_argument("--model", help="kernel path of an adapter or model dir")
+    source = push.add_mutually_exclusive_group()
+    _ = source.add_argument("--model", help="kernel path of an adapter or model dir")
+    _ = source.add_argument("--hub-model", help="Hugging Face causal LM id")
     _ = push.add_argument("--languages")
     _ = push.add_argument("--extra", action="append", default=[], help="LANG=PATH")
     _ = push.add_argument("--resume", help="kernel path of a partial predictions file")

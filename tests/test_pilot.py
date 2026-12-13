@@ -602,6 +602,59 @@ def test_an_adapter_directory_is_merged_onto_the_base_model(
     assert calls == [str(tmp_path), "merged"]
 
 
+def test_a_hub_model_loads_as_a_causal_lm_across_devices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, dict[str, object]]] = []
+
+    class Model:
+        def eval(self) -> Model:
+            return self
+
+    def load_causal(name: str, **kwargs: object) -> Model:
+        seen.append((name, kwargs))
+        return Model()
+
+    def load_tokenizer(*_args: object, **_kwargs: object) -> object:
+        return object()
+
+    modules = {
+        "torch": types.SimpleNamespace(float16="float16"),
+        "transformers": types.SimpleNamespace(
+            AutoTokenizer=types.SimpleNamespace(from_pretrained=load_tokenizer),
+            AutoModelForCausalLM=types.SimpleNamespace(from_pretrained=load_causal),
+        ),
+    }
+    monkeypatch.setattr("sqlpilot.pilot.importlib.import_module", modules.__getitem__)
+    _ = Generator(hub_model="org/some-7B")
+    assert seen == [("org/some-7B", {"dtype": "float16", "device_map": "auto"})]
+
+
+def test_a_hub_model_names_the_predictions_file_and_excludes_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    write_dev(tmp_path / "data", "en", [("d", "SELECT 1")])
+    target = tmp_path / "data/spider/database/d/d.sqlite"
+    target.parent.mkdir(parents=True)
+    _ = target.write_bytes(db.read_bytes())
+    hubs: list[str | None] = []
+
+    def fake_generator(
+        _model: Path | None, *, single_turn: bool, hub_model: str | None
+    ) -> Callable[[list[str]], list[str]]:
+        assert not single_turn
+        hubs.append(hub_model)
+        return lambda prompts: ["SELECT 1"] * len(prompts)
+
+    monkeypatch.setattr("sqlpilot.pilot.Generator", fake_generator)
+    common = ["--data", str(tmp_path / "data"), "--languages", "en"]
+    main([*common, "--output", str(tmp_path / "out"), "--hub-model", "org/Some-7B"])
+    assert hubs == ["org/Some-7B"]
+    assert (tmp_path / "out/predictions-Some-7B.jsonl").exists()
+    with pytest.raises(SystemExit):
+        main([*common, "--model", str(tmp_path), "--hub-model", "org/Some-7B"])
+
+
 def adapter_dir(path: Path, base: str = MODEL_ID) -> None:
     _ = (path / "adapter_config.json").write_text(
         json.dumps({"base_model_name_or_path": base}), encoding="utf-8"
@@ -721,8 +774,9 @@ def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
     (tmp_path / "other").mkdir()
 
     def fake_generator(
-        model: Path | None, *, single_turn: bool
+        model: Path | None, *, single_turn: bool, hub_model: str | None
     ) -> Callable[[list[str]], list[str]]:
+        assert hub_model is None
         started.append(model)
         turns.append(single_turn)
 
@@ -777,9 +831,9 @@ def test_main_applies_limit_and_refuses_below_one(
     _ = target.write_bytes(db.read_bytes())
 
     def fake_generator(
-        model: Path | None, *, single_turn: bool
+        model: Path | None, *, single_turn: bool, hub_model: str | None
     ) -> Callable[[list[str]], list[str]]:
-        assert (model, single_turn) == (None, False)
+        assert (model, single_turn, hub_model) == (None, False, None)
         return lambda prompts: ["SELECT 1"] * len(prompts)
 
     monkeypatch.setattr("sqlpilot.pilot.Generator", fake_generator)
