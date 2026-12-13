@@ -7,6 +7,7 @@ import pytest
 
 from sqlpilot.summary import (
     by_hardness,
+    clustered_interval,
     compare,
     load,
     load_hardness,
@@ -239,6 +240,31 @@ def test_pooled_hardness_counts_every_language_once_per_level() -> None:
         ("all", "hard", 2),
     ]
     assert (rows[0].first_accuracy, rows[0].second_accuracy) == (0.0, 0.5)
+
+
+def test_pooled_hardness_interval_resamples_question_ids_across_languages() -> None:
+    languages = ["en", "de", "fr", "es", "it"]
+    labels = ["easy"] * 100
+    base = [record(i, x, correct=False) for x in languages for i in range(100)]
+    tuned = [record(i, x, correct=i % 2 == 0) for x in languages for i in range(100)]
+    (row,) = by_hardness(base, tuned, labels, pooled=True)
+    ids = [i for _ in languages for i in range(100)]
+    first = [False] * 500
+    second = [i % 2 == 0 for i in ids]
+    assert row.interval == clustered_interval(ids, first, second)
+    independent = paired_interval(first, second)
+    assert independent[1] - independent[0] < row.interval[1] - row.interval[0]
+
+
+def test_clustered_interval_keeps_a_questions_languages_together() -> None:
+    ids = [i for i in range(100) for _ in range(5)]
+    a = [False] * 500
+    b = [i % 2 == 0 for i in ids]
+    low, high = clustered_interval(ids, a, b)
+    assert low < 0.5 < high
+    assert high - low > 0.15
+    independent = paired_interval(a, b)
+    assert independent[1] - independent[0] < high - low
 
 
 def test_paired_interval_is_narrow_when_the_two_runs_move_together() -> None:

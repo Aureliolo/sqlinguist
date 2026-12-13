@@ -401,13 +401,14 @@ def test_each_row_shows_correct_counts_and_the_questions_only_one_model_got_righ
     card = _card({"en": (4, 2)})
     assert "Only base right | Only tuned right" in card
     assert "| English (en) | 100 | 25.0% (25) | 50.0% (50) | +25.0 | [" in card
-    assert "| 0 | 25 |" in card
+    row = next(x for x in card.splitlines() if x.startswith("| English (en) | 100 |"))
+    assert row.endswith("| 0 | 25 |")
 
 
 def test_hardness_sits_in_a_details_block_with_pooled_rows_and_a_caption() -> None:
     card = _card({"en": (4, 2), "de": (3, 3)})
     block = card[card.index("<details>") : card.index("</details>")]
-    assert "| All languages | easy | 200 |" in block
+    assert "| All human-checked languages | easy | 200 |" in block
     assert "| English (en) | easy | 100 |" in block
     assert (
         "Whiskers: paired 95% interval of the change. Only en easy sits above zero."
@@ -438,6 +439,32 @@ def test_other_models_are_compared_on_their_shared_questions_with_sizes() -> Non
     assert "OmniSQL-7B (7B) is larger than SQLinguist-4B (4B)." in card
     assert "Qwen3.5-4B (" not in card
     assert "Compared with other models" not in _card({"en": (4, 2)})
+
+
+def test_a_lower_case_size_in_a_label_gets_the_larger_than_sentence(
+    tmp_path: Path,
+) -> None:
+    other = _predictions(tmp_path / "other.jsonl", 5)
+    card = _run(tmp_path, {}, ("train_db",), "--other", f"sqlcoder-7b-2={other}")
+    assert "sqlcoder-7b-2 (7B) is larger than SQLinguist-4B (4B)." in card
+
+
+def test_the_snippet_reads_any_fence_tag_and_crlf_schemas() -> None:
+    card = _card({"en": (4, 2)})
+    snippet = card[card.index("````python") :]
+    pattern = re.search(r'findall\(r"(.*?)", answer', snippet)
+    assert pattern
+    regex = pattern[1]
+    for answer in ("```SQL\nSELECT 1```", "```\r\nSELECT 1```", "```\nSELECT 1```"):
+        assert re.findall(regex, answer, re.DOTALL) == ["SELECT 1"]
+    assert '.replace("\\r\\n", "\\n")' in snippet
+
+
+def test_pooled_hardness_rows_leave_out_machine_made_languages() -> None:
+    card = _card({"en": (4, 2), "it": (4, 2)})
+    block = card[card.index("<details>") : card.index("</details>")]
+    assert "| All human-checked languages | easy | 100 |" in block
+    assert "All languages" not in block
 
 
 def test_the_other_option_reads_label_and_path(tmp_path: Path) -> None:
@@ -631,12 +658,13 @@ def test_the_licence_section_names_the_weights_and_the_data_licence(
         "---\nlicense: cc-by-sa-4.0\ntags:\n- x\n---\n# Data\n", encoding="utf-8"
     )
     card = _run(tmp_path, {}, ("train_db",), "--dataset-card", str(dataset))
-    assert "## Licence\n\nWeights: apache-2.0.\n" in card
+    assert "## Licence\n\nWeights: Apache-2.0, the licence of Qwen3.5-4B.\n" in card
     assert "Training data: cc-by-sa-4.0, as stated on the card of someone/data." in card
     assert "Training data:" not in _run(tmp_path, {}).split("## Licence")[1]
-    _ = dataset.write_text("---\ntags:\n- x\n---\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="no license"):
-        _ = _run(tmp_path, {}, ("train_db",), "--dataset-card", str(dataset))
+    for text in ("---\ntags:\n- x\n---\n", "# Data\n", "# T\n---\nlicense: mit\n---\n"):
+        _ = dataset.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match="no license"):
+            _ = _run(tmp_path, {}, ("train_db",), "--dataset-card", str(dataset))
 
 
 def test_the_chart_captions_say_what_the_whiskers_are() -> None:
