@@ -3,6 +3,7 @@
 Usage: pilot-demo BASE_JSONL TUNED_JSONL --dev-json DEV_EN --out DIR
        [--data DIR] [--extra LANG=PATH] [--machine-made it,hi]
        [--base-name NAME] [--tuned-name NAME] [--model-url URL] [--code-url URL]
+       [--dataset-url URL] [--notebook-url URL]
 Writes DIR/index.html. Each view shows its language's questions, read like pilot.py
 reads them (under --data, or from --extra LANG=PATH), matched by id. An id missing
 there shows the English text, marked.
@@ -10,106 +11,49 @@ there shows the English text, marked.
 
 import argparse
 import math
+import random
 import re
-import statistics
 import tempfile
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
-import sqlparse
-from sqlparse.exceptions import SQLParseError
-
-from sqlpilot.hardness import hardness
 from sqlpilot.pilot import LANGUAGES, dev_file, read_dev
 from sqlpilot.release import NAMES
 from sqlpilot.summary import compare, load, shared
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
-    from sqlpilot.execacc import Token
     from sqlpilot.summary import Difference, Prediction
 
 CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]{2,4})?")
 BASE_NAME = "Qwen3.5-4B"
 TUNED_NAME = "SQLinguist-4B"
-WINS = 8
-REGRESSIONS = 1
+SAMPLE = 9
 FAILURES = 2
 # An identifier glued to an opening quote, such as pp"People_ID", is a decoding glitch.
 GLITCH = re.compile(r"\w[\"`]\w")
-NON_LATIN = re.compile(r"[\u0370-\u1fff\u2e80-\ud7ff]")
-OPEN_QUOTE = r"[\"\u201c\u201e\u00ab\u2018\u300c\u300e]"
-CLOSE_QUOTE = r"[\"\u201d\u201c\u00bb\u2019\u300d\u300f]"
-QUOTED_LATIN = re.compile(rf"{OPEN_QUOTE}\s*[A-Za-z][\w ]*\s*{CLOSE_QUOTE}")
-SQL_KEYWORDS = frozenset([
-    "SELECT",
-    "FROM",
-    "WHERE",
-    "AND",
-    "OR",
-    "NOT",
-    "IN",
-    "LIKE",
-    "BETWEEN",
-    "JOIN",
-    "ON",
-    "AS",
-    "GROUP",
-    "BY",
-    "ORDER",
-    "HAVING",
-    "LIMIT",
-    "DESC",
-    "ASC",
-    "DISTINCT",
-    "UNION",
-    "INTERSECT",
-    "EXCEPT",
-    "IS",
-    "NULL",
-    "COUNT",
-    "SUM",
-    "AVG",
-    "MIN",
-    "MAX",
-    "CASE",
-    "WHEN",
-    "THEN",
-    "ELSE",
-    "END",
-    "EXISTS",
-    "INNER",
-    "LEFT",
-    "OUTER",
-    "CROSS",
-    "NATURAL",
-    "CAST",
-    "OFFSET",
-    "ALL",
-])
-HARDNESS_ORDER = {
-    level: k for k, level in enumerate(("medium", "hard", "easy", "extra"))
-}
-CLAUSE_ENDS = frozenset({
-    "SELECT",
-    "GROUP BY",
-    "ORDER BY",
-    "HAVING",
-    "LIMIT",
-    "UNION",
-    "INTERSECT",
-    "EXCEPT",
-})
 SOURCES = {
     **dict.fromkeys(
         ("de", "es", "fr", "ja", "zh", "vi"), "MultiSpider (human post-edited)"
     ),
     "pt": "spider-pt (machine translation plus manual revision)",
 }
-OWN_TRANSLATION = "Our own machine translation"
+OWN_TRANSLATION = (
+    "Translated by Adaptive Data, the same service that translated the training"
+    " rows, and not checked by people"
+)
+PLATFORM = (
+    "The training questions were translated with Adaption's Adaptive Data. The LoRA"
+    " was trained with Adaption's AutoScientist."
+)
+SAMPLING = (
+    "The examples are a seeded random sample, fixed and broken questions in about"
+    " their real ratio. Highlighted words are where a query differs from gold."
+    " That includes harmless differences such as aliases."
+)
 INTRO = (
     "{tuned} is {base} tuned to write SQL from questions in {count}, scored by"
     " running its SQL on the Spider databases."
@@ -118,6 +62,8 @@ TERMS = (
     "Base: {base} before tuning. Tuned: {tuned}. Gold: the reference SQL from"
     " Spider. A query counts as right when it returns the same rows as gold."
     " Questions in the other languages are translations of the Spider dev questions."
+    " Execution accuracy compares the result of a query with the result of Spider's"
+    " gold query, so a reasonable query can count as wrong and a lucky one as right."
 )
 STYLE = """
 :root {
@@ -144,14 +90,14 @@ h2 { margin: 0.5rem 0; font-size: 1.15rem; }
 .takeaway { font-size: 1.1rem; }
 .terms, .counts, .legend { color: var(--muted); font-size: 0.9rem; }
 nav {
-  position: sticky; top: 0; z-index: 1; display: flex; gap: 0.25rem; padding: 0.35rem;
-  background: #eef0f4; border-radius: 0.5rem; overflow-x: auto;
+  display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.35rem;
+  background: #eef0f4; border-radius: 0.5rem;
 }
 nav a {
-  padding: 0.75rem 0.8rem; border-radius: 0.4rem; color: inherit;
+  padding: 0.5rem 0.6rem; border-radius: 0.4rem; color: inherit;
   text-decoration: none; white-space: nowrap;
 }
-.view { display: none; padding: 0.5rem 0; scroll-margin-top: 4rem; }
+.view { display: none; padding: 0.5rem 0; }
 #overview { display: block; }
 .view:target { display: block; }
 body:has(.view:not(#overview):target) #overview { display: none; }
@@ -176,6 +122,14 @@ body:has(.view:not(#overview):target) nav a[href="#overview"] {
 .plot .gain { background: var(--accent); }
 .plot .noise { background: #8a8f98; }
 .plot .loss { background: var(--bad); }
+.plot .machine { background: #7a3db8; }
+.row.axis { border-top: 0; padding: 0; }
+.axis .plot { height: 1.2rem; }
+.tick { top: 0; height: 0.3rem; width: 1px; background: var(--muted); }
+.tick span {
+  position: absolute; top: 0.3rem; left: 0; transform: translateX(-50%);
+  font-size: 0.75rem; color: var(--muted);
+}
 .change.noise { color: var(--muted); }
 .change.noise strong { font-weight: 400; }
 .grid {
@@ -200,6 +154,7 @@ mark { background: #fff0a8; color: inherit; border-radius: 2px; }
 @media (max-width: 900px) {
   .grid { grid-template-columns: 1fr; }
   .row { grid-template-columns: 1fr 1fr; }
+  .row.axis > :not(.plot) { display: none; }
   .change, .plot { grid-column: 1 / -1; }
   .change { order: 1; }
   .plot { order: 2; }
@@ -218,7 +173,8 @@ class Options:
     tuned_name: str = TUNED_NAME
     model_url: str | None = None
     code_url: str | None = None
-    hardness: Sequence[str] = ()
+    dataset_url: str | None = None
+    notebook_url: str | None = None
     databases: Sequence[str] = ()
 
 
@@ -237,14 +193,6 @@ def _points(value: float) -> str:
 
 def _text(value: str) -> str:
     return escape(value, quote=True)
-
-
-def _view_heading(*, has_broken: bool) -> str:
-    return (
-        "what tuning fixed, one it broke, and what stayed wrong"
-        if has_broken
-        else "what tuning fixed and what stayed wrong"
-    )
 
 
 def _sources(languages: Sequence[str], machine_made: Sequence[str]) -> str:
@@ -295,24 +243,36 @@ def _takeaway(differences: Sequence[Difference]) -> str:
 def _row(d: Difference, machine_made: Sequence[str], axis: tuple[int, int]) -> str:
     low, high = (100 * x for x in d.interval)
     kind, verdict = _kind(d)
-
-    def at(points: float) -> str:
-        return f"{100 * (points - axis[0]) / (axis[1] - axis[0]):.2f}"
+    shade = "machine" if d.language in machine_made else kind
 
     width = 100 * (high - low) / (axis[1] - axis[0])
+    span = f"left:{_at(low, axis)}%;width:{width:.2f}%"
     return "".join([
         '<div class="row">',
         f"<div>{_text(_label(d.language, machine_made))}</div>",
         '<div class="plot">',
-        f'<i class="zero" style="left:{at(0)}%"></i>',
-        f'<i class="whisker {kind}" style="left:{at(low)}%;width:{width:.2f}%"></i>',
-        f'<i class="dot {kind}" style="left:{at(100 * d.difference)}%"></i>',
+        f'<i class="zero" style="left:{_at(0, axis)}%"></i>',
+        f'<i class="whisker {shade}" style="{span}"></i>',
+        f'<i class="dot {shade}" style="left:{_at(100 * d.difference, axis)}%"></i>',
         "</div>",
         f"<div>{100 * d.first_accuracy:.1f}% to {100 * d.second_accuracy:.1f}%</div>",
         f'<div class="change {kind}"><strong>{_points(d.difference)} points</strong> ',
         f"({_points(d.interval[0])} to {_points(d.interval[1])}) {verdict}</div>",
         "</div>",
     ])
+
+
+def _at(points: float, axis: tuple[int, int]) -> str:
+    return f"{100 * (points - axis[0]) / (axis[1] - axis[0]):.2f}"
+
+
+def _axis(axis: tuple[int, int]) -> str:
+    step = max(1, math.ceil((axis[1] - axis[0]) / 8))
+    ticks = "".join(
+        f'<i class="tick" style="left:{_at(p, axis)}%"><span>{p:+d}</span></i>'
+        for p in range(math.ceil(axis[0] / step) * step, axis[1] + 1, step)
+    )
+    return f'<div class="row axis"><div></div><div class="plot">{ticks}</div></div>'
 
 
 def _overview(differences: Sequence[Difference], machine_made: Sequence[str]) -> str:
@@ -326,7 +286,7 @@ def _overview(differences: Sequence[Difference], machine_made: Sequence[str]) ->
         f'<div class="head {kind}">{name}</div>'
         for kind, name in (
             ("", "language"),
-            ("plot", f"change in points, axis {axis[0]:+d} to {axis[1]:+d}"),
+            ("plot", "change in points"),
             ("", "accuracy, base to tuned"),
             ("change", f"change in points (95% interval){each}"),
         )
@@ -338,8 +298,14 @@ def _overview(differences: Sequence[Difference], machine_made: Sequence[str]) ->
         " questions.",
         " The line is its 95% interval and the dark rule is no change.",
         " Blue means the interval is above zero, grey that it includes zero",
-        " (within noise) and red that it is below zero.</p>",
-        f'<div class="row head">{head}</div>{rows}',
+        " (within noise) and red that it is below zero.",
+        *(
+            [" Purple marks a language translated by machine only."]
+            if any(d.language in machine_made for d in differences)
+            else []
+        ),
+        "</p>",
+        f'<div class="row head">{head}</div>{_axis(axis)}{rows}',
     ])
 
 
@@ -349,64 +315,6 @@ def _word(value: str) -> str:
 
 def _norm(value: str) -> str:
     return " ".join(_word(value).split())
-
-
-def _joins(upper: str) -> bool:
-    return upper == "FROM" or upper.endswith("JOIN")
-
-
-def _section(section: str, token: Token) -> str:
-    upper = token.value.upper()
-    if not str(token.ttype).startswith("Token.Keyword"):
-        return section
-    if _joins(upper):
-        return "from"
-    if upper in {"WHERE", "ON"}:
-        return "filter"
-    return "" if upper in CLAUSE_ENDS else section
-
-
-def _is_name(token: Token) -> bool:
-    kind = str(token.ttype)
-    if kind.startswith("Token.Keyword"):
-        return not set(token.value.upper().split()) <= SQL_KEYWORDS
-    return kind.startswith("Token.Name")
-
-
-def shape(sql: str) -> tuple[frozenset[str], frozenset[str]] | None:
-    """Tables and names in WHERE and ON, aliases removed, or None if unparsable."""
-    try:
-        tokens = [
-            token
-            for statement in sqlparse.parse(sql)
-            for token in cast("Iterator[Token]", statement.flatten())  # untyped
-            if not token.is_whitespace
-        ]
-    except SQLParseError:
-        return None
-    tables: set[str] = set()
-    names: set[str] = set()
-    section = ""
-    for k, token in enumerate(tokens):
-        section = _section(section, token)
-        qualifier = k + 1 < len(tokens) and tokens[k + 1].value == "."
-        previous = tokens[k - 1].value.upper() if k else ""
-        table = section == "from" and (_joins(previous) or previous == ",")
-        quoted = table and str(token.ttype) == "Token.Literal.String.Symbol"
-        if not (_is_name(token) or quoted) or qualifier:
-            continue
-        if table:
-            tables.add(_word(token.value))
-        elif section == "filter":
-            names.add(_word(token.value))
-    return frozenset(tables), frozenset(names)
-
-
-def slip(question: str, language: str) -> bool:
-    if any(mark in question for mark in (" ?", " .", " ,")):
-        return True
-    foreign = language in {"de", "fr"} or NON_LATIN.search(question) is not None
-    return language != "en" and foreign and QUOTED_LATIN.search(question) is not None
 
 
 def _bare(value: str) -> str:
@@ -443,36 +351,25 @@ def _example(
     )
 
 
-def _any(_: Prediction) -> bool:
-    return True
-
-
-def _shapes(p: Prediction) -> tuple[tuple[frozenset[str], ...], ...] | None:
-    gold, tuned = shape(p["gold"]), shape(p["prediction"])
-    return None if gold is None or tuned is None else (gold, tuned)
-
-
-def _same(p: Prediction) -> bool:
-    pair = _shapes(p)
-    return pair is not None and pair[0] == pair[1]
-
-
-def _close(p: Prediction) -> bool:
-    pair = _shapes(p)
-    return pair is not None and pair[0][0] == pair[1][0]
+def _lost(fixed: int, broken: int) -> int:
+    """How many of the sample are broken questions: the real share, at least one."""
+    share = round(SAMPLE * broken / max(1, fixed + broken))
+    return min(max(share, 1), SAMPLE - 1) if broken else 0
 
 
 def _view(
     language: str,
-    label: str,
     predictions: tuple[dict[int, Prediction], dict[int, Prediction]],
     texts: tuple[Sequence[str], Sequence[str]],
     options: Options,
+    taken: set[int],
 ) -> str:
     base, tuned = predictions
     questions, english = texts
     ids = sorted(i for i in base if i in tuned)
     seen: set[tuple[str, str]] = set()
+    # ruff: ignore[suspicious-non-cryptographic-random-usage]
+    rng = random.Random(language)  # a reproducible sample, not security
 
     def text(i: int) -> str:
         return questions[i] if i < len(questions) else english[i]
@@ -496,61 +393,62 @@ def _view(
             [*([tag] if tag else []), *(["English text"] * (i >= len(questions)))],
         )
 
-    typical = statistics.median(len(text(i)) for i in ids) if ids else 0
-
-    def pick(
-        ids: list[int],
-        count: int,
-        tag: str,
-        *,
-        prefer: Callable[[Prediction], bool] = _any,
-    ) -> str:
-        def rank(i: int) -> tuple[bool, bool, int, float, int]:
-            level = options.hardness[i] if i < len(options.hardness) else ""
-            return (
-                not prefer(tuned[i]),
-                slip(text(i), language),
-                HARDNESS_ORDER.get(level, len(HARDNESS_ORDER)),
-                abs(len(text(i)) - typical),
-                i,
-            )
-
+    def pick(ids: list[int], count: int, tag: str) -> str:
         cards: list[str] = []
-        for i in sorted(filter(clean, ids), key=rank):
+        shuffled = rng.sample(ids, len(ids))
+        for i in sorted(filter(clean, shuffled), key=lambda i: i in taken):
             keys = {("gold", _norm(tuned[i]["gold"])), ("question", _norm(text(i)))}
             if i < len(options.databases) and options.databases[i]:
                 keys.add(("database", options.databases[i]))
             if len(cards) < count and not keys & seen:
                 seen.update(keys)
+                taken.add(i)
                 cards.append(card(i, tag))
         return "".join(cards)
 
     fixed = found(base_right=False, tuned_right=True)
     broken = found(base_right=True, tuned_right=False)
     both = found(base_right=False, tuned_right=False)
+    lost = _lost(len(fixed), len(broken))
     cards = "".join([
-        pick(fixed, WINS, "", prefer=_same),
-        pick(broken, REGRESSIONS, "tuned broke it"),
-        pick(both, FAILURES, "both wrong", prefer=_close),
+        pick(fixed, SAMPLE - lost, ""),
+        pick(broken, lost, "tuned broke it"),
+        pick(both, FAILURES, "both wrong"),
     ])
     counts = (
         f"Of {len(ids)} questions, tuning fixed {len(fixed)} (tuned right, base wrong)"
         f" and broke {len(broken)} (base right, tuned wrong). Both wrong: {len(both)}."
     )
-    heading = f"{label}: {_view_heading(has_broken=bool(broken))}"
+    heading = (
+        f"{_label(language, options.machine_made)}: a random sample of what tuning"
+        " fixed, broke and left wrong"
+    )
     return "".join([
         f"<h2>{_text(heading)}</h2>",
-        f'<p class="counts">{counts}</p><div class="grid">{cards}</div>',
+        f'<p class="counts">{counts}</p><p class="legend">{SAMPLING}</p>',
+        f'<div class="grid">{cards}</div>',
     ])
+
+
+def _title(options: Options) -> str:
+    return (
+        f"{options.tuned_name} against its base, {options.base_name}:"
+        " examples and results"
+    )
 
 
 def _header(differences: Sequence[Difference], options: Options) -> str:
     base, tuned = options.base_name, options.tuned_name
     count = f"{len(differences)} language{'' if len(differences) == 1 else 's'}"
-    title = _text(f"{tuned} against its base, {base}")
+    title = _text(_title(options))
     links = " ".join(
         f'<a href="{_text(url)}">{name}</a>'
-        for name, url in (("Model", options.model_url), ("Code", options.code_url))
+        for name, url in (
+            ("Model", options.model_url),
+            ("Code", options.code_url),
+            ("Training dataset", options.dataset_url),
+            ("Run it yourself", options.notebook_url),
+        )
         if url is not None
     )
     terms = TERMS.format(tuned=tuned, base=base) + _sources(
@@ -561,6 +459,7 @@ def _header(differences: Sequence[Difference], options: Options) -> str:
         f"<h1>{title}</h1>",
         f'<p class="takeaway"><strong>{_text(_takeaway(differences))}</strong></p>',
         f"<p>{_text(INTRO.format(tuned=tuned, base=base, count=count))}</p>",
+        f"<p>{_text(PLATFORM)}</p>",
         f'<p class="links">{links}</p>' if links else "",
         f'<p class="terms">{_text(terms)}</p>',
         "</header>",
@@ -602,15 +501,16 @@ def build(
         f'<a href="#{_text(n)}">{_text(_tab(n, machine_made))}</a>' for n in names
     )
     rules = "".join(RULE.replace("N", n) for n in names[1:])
+    taken: set[int] = set()
     views = [
         "".join([
             f'<section class="view" id="{_text(d.language)}">',
             _view(
                 d.language,
-                _label(d.language, machine_made),
                 (base_by[d.language], tuned_by[d.language]),
                 (translated.get(d.language, english), english),
                 options,
+                taken,
             ),
             "</section>",
         ])
@@ -624,7 +524,7 @@ def build(
         '<!doctype html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         "<title>",
-        _text(f"{options.tuned_name} against its base, {options.base_name}"),
+        _text(_title(options)),
         "</title>",
         f"<style>{STYLE}{rules}</style></head><body>",
         _header(differences, options),
@@ -658,6 +558,8 @@ def main(argv: list[str] | None = None) -> None:
     _ = parser.add_argument("--tuned-name", default=TUNED_NAME)
     _ = parser.add_argument("--model-url")
     _ = parser.add_argument("--code-url")
+    _ = parser.add_argument("--dataset-url", help="the training dataset")
+    _ = parser.add_argument("--notebook-url", help="a notebook that runs the model")
     args = parser.parse_args(argv)
     if any("=" not in x for x in args.extra):
         parser.error("--extra needs LANG=PATH")
@@ -684,13 +586,14 @@ def main(argv: list[str] | None = None) -> None:
             english,
             translated,
             Options(
-                args.machine_made,
-                args.base_name,
-                args.tuned_name,
-                args.model_url,
-                args.code_url,
-                [hardness(item["sql"]) if "sql" in item else "" for item in items],
-                [str(item.get("db_id", "")) for item in items],
+                machine_made=args.machine_made,
+                base_name=args.base_name,
+                tuned_name=args.tuned_name,
+                model_url=args.model_url,
+                code_url=args.code_url,
+                dataset_url=args.dataset_url,
+                notebook_url=args.notebook_url,
+                databases=[str(item.get("db_id", "")) for item in items],
             ),
         )
     except ValueError as error:
