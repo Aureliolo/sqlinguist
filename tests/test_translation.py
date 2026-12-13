@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from sqlpilot.data_cli import main
-from sqlpilot.pilot import SYSTEM_PROMPT
+from sqlpilot.pilot import SYSTEM_PROMPT, chat_messages
 from sqlpilot.spiderdata import Example, read_jsonl, write_examples
 from sqlpilot.translation import (
     _placeholders,  # ruff: ignore[import-private-name]  # pyright: ignore[reportPrivateUsage]
@@ -374,13 +374,22 @@ def test_export_writes_raw_rows_and_holds_out_whole_databases(tmp_path: Path) ->
     export_train([DUTCH], [], spider, out)
     raw = read_jsonl(out / "train-raw.jsonl")
     messages = read_jsonl(out / "train.jsonl")[0]["messages"]
-    assert raw[0]["prompt"] == f"{SYSTEM_PROMPT}\n\n{messages[1]['content']}"
+    assert chat_messages(messages[1]["content"], single_turn=True) == [
+        {"role": "user", "content": raw[0]["prompt"]}
+    ]
     assert raw[0]["completion"] == f"```sql\n{DUTCH.query}\n```"
     assert not (out / "holdout-raw.jsonl").exists()
     export_train([DUTCH], [], spider, out, holdout_dbs=1)
     assert read_jsonl(out / "train.jsonl") == []
     assert read_jsonl(out / "train-raw.jsonl") == []
     assert [row["id"] for row in read_jsonl(out / "holdout-raw.jsonl")] == [7]
+
+
+def test_the_default_eval_keeps_a_separate_system_turn() -> None:
+    assert chat_messages("q", single_turn=False) == [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": "q"},
+    ]
 
 
 def test_the_audit_sample_holds_at_most_100_rows_per_language(tmp_path: Path) -> None:

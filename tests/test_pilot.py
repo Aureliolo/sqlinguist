@@ -698,12 +698,16 @@ def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
     target.parent.mkdir(parents=True)
     _ = target.write_bytes(db.read_bytes())
     started: list[Path | None] = []
+    turns: list[bool] = []
     (tmp_path / "tuned-a").mkdir()
     (tmp_path / "tuned-b").mkdir()
     (tmp_path / "other").mkdir()
 
-    def fake_generator(model: Path | None) -> Callable[[list[str]], list[str]]:
+    def fake_generator(
+        model: Path | None, *, single_turn: bool
+    ) -> Callable[[list[str]], list[str]]:
         started.append(model)
+        turns.append(single_turn)
 
         def generate(prompts: list[str]) -> list[str]:
             return ["SELECT 1"] * len(prompts)
@@ -715,8 +719,9 @@ def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
     main([*common, "--languages", "en", "--model", str(tmp_path / "tuned-a")])
     assert (tmp_path / "out/predictions-tuned-a.jsonl").exists()
     assert started == [tmp_path / "tuned-a"]
-    main([*common, "--languages", "en"])
+    main([*common, "--languages", "en", "--single-turn"])
     assert (tmp_path / "out/predictions-base.jsonl").exists()
+    assert turns == [False, True]
 
     partial = tmp_path / "in/predictions-tuned-b.jsonl"
     partial.parent.mkdir()

@@ -188,9 +188,14 @@ class Generator:
     """
 
     def __init__(
-        self, model_dir: Path | None = None, max_new_tokens: int = 2048
+        self,
+        model_dir: Path | None = None,
+        max_new_tokens: int = 2048,
+        *,
+        single_turn: bool = False,
     ) -> None:
         super().__init__()
+        self._single_turn = single_turn
         adapter = (
             model_dir
             if model_dir and (model_dir / "adapter_config.json").exists()
@@ -251,10 +256,7 @@ class Generator:
     def __call__(self, prompts: list[str]) -> list[str]:
         texts = [
             self._tokenizer.apply_chat_template(
-                [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
+                chat_messages(prompt, single_turn=self._single_turn),
                 tokenize=False,
                 add_generation_prompt=True,
                 enable_thinking=False,
@@ -278,6 +280,19 @@ class Generator:
             "list[str]",
             self._tokenizer.batch_decode(new_tokens, skip_special_tokens=True),
         )
+
+
+def chat_messages(prompt: str, *, single_turn: bool) -> list[dict[str, str]]:
+    """Build the turns the eval sends.
+
+    single_turn puts the system text in the user turn, as train-raw.jsonl does.
+    """
+    if single_turn:
+        return [{"role": "user", "content": f"{SYSTEM_PROMPT}\n\n{prompt}"}]
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": prompt},
+    ]
 
 
 def generate_split(
@@ -393,6 +408,11 @@ def main(argv: list[str] | None = None) -> None:
         default=[],
         help="LANG=FILE, a local Spider dev file",
     )
+    _ = parser.add_argument(
+        "--single-turn",
+        action="store_true",
+        help="send the system text inside the user turn, as a raw-trained model saw it",
+    )
     _ = parser.add_argument("--resume", type=Path, help="partial predictions file")
     _ = parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
     _ = parser.add_argument(
@@ -413,7 +433,8 @@ def main(argv: list[str] | None = None) -> None:
             raise ValueError(msg)
         if not output.exists():
             _ = shutil.copyfile(args.resume, output)
-    run(questions, Generator(args.model), output, args.batch_size)
+    generator = Generator(args.model, single_turn=args.single_turn)
+    run(questions, generator, output, args.batch_size)
 
 
 if __name__ == "__main__":
