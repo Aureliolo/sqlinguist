@@ -1,6 +1,7 @@
 """Staging the kernel and building the Kaggle commands."""
 
 import argparse
+import contextlib
 import json
 from importlib.metadata import version
 from pathlib import Path
@@ -211,10 +212,48 @@ def test_push_stages_a_hub_model_and_refuses_it_with_model() -> None:
         limit=300,
     )
     assert pilot_args(parsed) == ["--hub-model", "org/Some-7B", "--limit", "300"]
+
+
+def test_push_refuses_a_hub_model_with_model_before_running_kaggle(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr("sqlpilot.kaggle_cli.subprocess.run", calls.append)
     with pytest.raises(SystemExit):
         main([
             "push", "--user", "u", "--model", "/kaggle/input/m", "--hub-model", "a/b",
         ])  # fmt: skip
+    assert "not allowed with argument" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_push_refuses_an_empty_hub_model(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr("sqlpilot.kaggle_cli.subprocess.run", calls.append)
+    with pytest.raises(SystemExit):
+        main(["push", "--user", "u", "--hub-model", ""])
+    assert "cannot be empty" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_push_writes_the_hub_model_into_the_staged_script(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fake_run(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    def fake_directory(**_kwargs: object) -> contextlib.AbstractContextManager[str]:
+        return contextlib.nullcontext(str(tmp_path))
+
+    monkeypatch.setattr("sqlpilot.kaggle_cli.subprocess.run", fake_run)
+    monkeypatch.setattr(
+        "sqlpilot.kaggle_cli.tempfile.TemporaryDirectory", fake_directory
+    )
+    main(["push", "--user", "u", "--hub-model", "org/Some-7B"])
+    script = (tmp_path / "pilot.py").read_text("utf-8")
+    assert "main(['--hub-model', 'org/Some-7B'])" in script
 
 
 def test_push_refuses_a_limit_below_one_before_pushing(

@@ -91,7 +91,8 @@ def test_the_card_has_front_matter_and_counts_from_the_files(tmp_path: Path) -> 
     card = (tmp_path / "out/README.md").read_text(encoding="utf-8")
     assert card.startswith("---\nlicense: cc-by-sa-4.0\n")
     for line in (
-        "- text2text-generation",
+        "- table-question-answering",
+        "- text-generation",
         "- n<1K",
         "    path: data/dev_it.jsonl",
         "- it",

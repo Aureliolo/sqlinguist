@@ -31,7 +31,9 @@ EASY = {
 }
 
 
-def _predictions(path: Path, every: int) -> Path:
+def _predictions(
+    path: Path, every: int, languages: Sequence[str] = ("en", "de", "it")
+) -> Path:
     rows = [
         {
             "id": i,
@@ -41,20 +43,21 @@ def _predictions(path: Path, every: int) -> Path:
             "correct": i % every == 0,
             "seconds": 1.0,
         }
-        for language in ("en", "de", "it")
+        for language in languages
         for i in range(20)
     ]
     _ = path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     return path
 
 
-def _run(
+def _run(  # ruff: ignore[too-many-parameters] - one argument per card input
     tmp_path: Path,
     training: dict[str, object],
     train_dbs: Sequence[str] | None = ("train_db",),
     *extra: str,
     dataset: str = "someone/data",
     licence: str = "apache-2.0",
+    languages: Sequence[str] = ("en", "de", "it"),
 ) -> str:
     dev = tmp_path / "dev.json"
     _ = dev.write_text(
@@ -71,8 +74,8 @@ def _run(
     _ = info.write_text(json.dumps(training), encoding="utf-8")
     out = tmp_path / "card"
     main([
-        str(_predictions(tmp_path / "base.jsonl", 4)),
-        str(_predictions(tmp_path / "tuned.jsonl", 2)),
+        str(_predictions(tmp_path / "base.jsonl", 4, languages)),
+        str(_predictions(tmp_path / "tuned.jsonl", 2, languages)),
         "--dev-json",
         str(dev),
         "--training",
@@ -98,8 +101,8 @@ def test_front_matter_for_a_full_model_and_for_an_adapter(tmp_path: Path) -> Non
     full = _run(tmp_path, {})
     head = full.split("---")[1]
     assert "base_model: Qwen/Qwen3.5-4B" in head
-    assert "license: apache-2.0" in head
-    assert "- someone/data" in head
+    assert 'license: "apache-2.0"' in head
+    assert '- "someone/data"' in head
     assert "library_name: transformers" in head
     assert "lora" not in head
     assert "pipeline_tag: text-generation" in head
@@ -189,7 +192,9 @@ def test_the_card_names_the_model_and_where_each_test_set_came_from(
     assert "(Yu et al., 2018)" in card
     head = card.split("---")[1]
     assert "name: Spider dev de\n      type: dreamerdeo/multispider" in head
-    assert "name: Spider dev it (machine-translated)\n      type: someone/data" in head
+    assert (
+        'name: Spider dev it (machine-translated)\n      type: "someone/data"' in head
+    )
     assert "config: dev_it" in head
     assert "spider-dev-" not in head
 
@@ -220,10 +225,6 @@ def test_the_train_file_is_read_from_the_training_json_folder(
         ("someone/data", "a b"),
         ("-", "mit"),
         ("someone/data", "-"),
-        ("null", "mit"),
-        ("someone/data", "yes"),
-        ("someone/data", "1.0"),
-        ("someone/data", "False"),
     ],
 )
 def test_front_matter_ids_that_are_not_plain_are_refused(
@@ -231,6 +232,32 @@ def test_front_matter_ids_that_are_not_plain_are_refused(
 ) -> None:
     with pytest.raises(ValueError, match="front matter id"):
         _ = _run(tmp_path, {}, dataset=dataset, licence=licence)
+
+
+def test_the_machine_languages_are_joined_with_and_and_pluralised(
+    tmp_path: Path,
+) -> None:
+    card = _run(
+        tmp_path,
+        {},
+        ("train_db",),
+        "--machine-made",
+        "it,hi",
+        languages=("en", "it", "hi"),
+    )
+    assert "The test sets for Italian (it) and Hindi (hi, Devanagari) are" in card
+    assert "are our own machine translations of Spider dev" in card
+
+
+@pytest.mark.parametrize("value", ["0x1F", "0b101", "2023-01-01", "null", "1.0"])
+def test_front_matter_ids_are_quoted_so_yaml_keeps_them_text(
+    tmp_path: Path, value: str
+) -> None:
+    card = _run(tmp_path, {}, dataset=value, licence=value)
+    head = card.split("---")[1]
+    assert f'license: "{value}"' in head
+    assert f'- "{value}"' in head
+    assert f'type: "{value}"' in head
 
 
 def _options() -> CardOptions:

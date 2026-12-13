@@ -64,14 +64,13 @@ PORTUGUESE_NOTE = (
     "Portuguese (pt) comes from spider-pt (Marchanjo/spider-pt), machine translation"
     " plus manual revision."
 )
-MACHINE_NOTE = "{verb} our own machine translation of Spider dev."
+MACHINE_NOTE = "{verb} our own machine translation{plural} of Spider dev."
 ENGLISH_NOTE = "English (en) is Spider's original text."
 MULTISPIDER_NOTE = (
     "{languages} {verb} from MultiSpider (Dou et al., 2023), the with_English_value"
     " variant: gold SQL, schema and values stay English, and the questions are"
     " human post-edited."
 )
-YAML_WORDS = frozenset({"null", "yes", "no", "true", "false", "on", "off", "y", "n"})
 NAME = "SQLinguist-4B"
 MULTISPIDER = "dreamerdeo/multispider"
 PORTUGUESE = "Marchanjo/spider-pt"
@@ -86,18 +85,12 @@ def _name(language: str) -> str:
     return f"{base} ({language}, {script})" if script else f"{base} ({language})"
 
 
+def _quoted(value: str) -> str:
+    return json.dumps(value)
+
+
 def _join(names: list[str]) -> str:
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
-
-
-def _plain_yaml_text(value: str) -> bool:
-    if value.lower() in YAML_WORDS:
-        return False
-    try:
-        _ = float(value)
-    except ValueError:
-        return True
-    return False
 
 
 def _languages(predictions: list[Prediction]) -> list[str]:
@@ -150,7 +143,10 @@ def provenance(languages: list[str], machine_made: tuple[str, ...]) -> list[str]
         else "",
         PORTUGUESE_NOTE if "pt" in languages else "",
         f"{_join([_name(x) for x in machine])} "
-        + MACHINE_NOTE.format(verb="is" if len(machine) == 1 else "are")
+        + MACHINE_NOTE.format(
+            verb="is" if len(machine) == 1 else "are",
+            plural="" if len(machine) == 1 else "s",
+        )
         if machine
         else "",
         "All sets build on Spider (Yu et al., 2018).",
@@ -165,7 +161,7 @@ def _dataset(
         name = f"Spider dev {language} (machine-translated)"
         return [
             f"      name: {name}",
-            f"      type: {hf_dataset}",
+            f"      type: {_quoted(hf_dataset)}",
             f"      config: dev_{language}",
         ]
     source = PORTUGUESE if language == "pt" else MULTISPIDER
@@ -179,18 +175,18 @@ def _front_matter(
 ) -> list[str]:
     hf_dataset, licence = options.hf_dataset, options.licence
     for value, pattern in ((hf_dataset, DATASET_ID), (licence, LICENSE_ID)):
-        if not (pattern.fullmatch(value) and _plain_yaml_text(value)):
+        if not pattern.fullmatch(value):
             msg = f"not a valid front matter id: {value!r}"
             raise ValueError(msg)
     adapter = options.adapter
     lines = [
         "---",
         f"base_model: {MODEL_ID}",
-        f"license: {licence}",
+        f"license: {_quoted(licence)}",
         "language:",
         *(f"- {language}" for language in languages),
         "datasets:",
-        f"- {hf_dataset}",
+        f"- {_quoted(hf_dataset)}",
         "tags:",
         "- text-to-sql",
         "- sql",
@@ -319,7 +315,7 @@ def _limitations(
     if machine:
         lines += [
             (
-                f"The test sets for {', '.join(_name(x) for x in machine)} are"
+                f"The test sets for {_join([_name(x) for x in machine])} are"
                 " machine-translated Spider dev questions, not checked by people."
                 " Their scores are reported apart and may differ from scores on"
                 " human-written questions."

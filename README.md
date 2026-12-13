@@ -50,7 +50,7 @@ Training runs on Adaption's AutoScientist, outside this repo. Upload `train-raw.
 
 ### Evaluate on Kaggle
 
-Push needs a Kaggle API token in `KAGGLE_API_TOKEN` and your Kaggle user name. The kernel uses a T4 GPU and has internet on. It is private unless you add `--public`. It downloads the model and the data, runs every dev question in each language and writes `predictions-NAME.jsonl`. NAME is `base`, or the name of the model folder. It saves after every batch and resumes from that file if it is run again in the same session.
+Push needs a Kaggle API token in `KAGGLE_API_TOKEN` and your Kaggle user name. The kernel uses a T4 GPU and has internet on. It is private unless you add `--public`. It downloads the model and the data, runs every dev question in each language and writes `predictions-NAME.jsonl`. NAME is `base`, the name of the model folder, or the Hub id of a `--hub-model` with `/` written as `--`. It saves after every batch and resumes from that file if it is run again in the same session.
 
 Run the base model:
 
@@ -68,6 +68,12 @@ For a quick check, add `--limit N`. It scores a seeded sample of N question indi
 
 ```
 uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOU/tuned --model /kaggle/input/tuned/adapter --single-turn --limit 50 --public --slug sqlinguist-check
+```
+
+To score a causal LM from the Hugging Face Hub as it is, give its id. It needs no dataset:
+
+```
+uv run pilot-kaggle push --user YOUR_KAGGLE_USER --hub-model seeklhy/OmniSQL-7B
 ```
 
 Other flags:

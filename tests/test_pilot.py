@@ -706,9 +706,18 @@ def test_a_hub_model_names_the_predictions_file_and_excludes_model(
     common = ["--data", str(tmp_path / "data"), "--languages", "en"]
     main([*common, "--output", str(tmp_path / "out"), "--hub-model", "org/Some-7B"])
     assert hubs == ["org/Some-7B"]
-    assert (tmp_path / "out/predictions-Some-7B.jsonl").exists()
+    assert (tmp_path / "out/predictions-org--Some-7B.jsonl").exists()
     with pytest.raises(SystemExit):
         main([*common, "--model", str(tmp_path), "--hub-model", "org/Some-7B"])
+
+
+@pytest.mark.parametrize("empty", ["", "  "])
+def test_an_empty_hub_model_is_refused(
+    empty: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["--hub-model", empty])
+    assert "cannot be empty" in capsys.readouterr().err
 
 
 def adapter_dir(path: Path, base: str = MODEL_ID) -> None:

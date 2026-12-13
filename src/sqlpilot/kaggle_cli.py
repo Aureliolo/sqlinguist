@@ -149,6 +149,13 @@ def kernel_path_errors(args: argparse.Namespace) -> list[str]:
     ]
 
 
+def hub_id(value: str) -> str:
+    if not value.strip():
+        msg = "a Hub model id cannot be empty"
+        raise argparse.ArgumentTypeError(msg)
+    return value
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -157,7 +164,9 @@ def main(argv: list[str] | None = None) -> None:
     _ = push.add_argument("--dataset", action="append", default=[], help="USER/SLUG")
     source = push.add_mutually_exclusive_group()
     _ = source.add_argument("--model", help="kernel path of an adapter or model dir")
-    _ = source.add_argument("--hub-model", help="Hugging Face causal LM id")
+    _ = source.add_argument(
+        "--hub-model", type=hub_id, help="Hugging Face causal LM id"
+    )
     _ = push.add_argument("--languages")
     _ = push.add_argument("--extra", action="append", default=[], help="LANG=PATH")
     _ = push.add_argument("--resume", help="kernel path of a partial predictions file")

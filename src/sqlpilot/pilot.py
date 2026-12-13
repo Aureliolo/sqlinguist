@@ -208,7 +208,8 @@ class Generator:
     """Greedy FP16 batch generation with thinking off. Needs torch and a GPU.
 
     A model_dir holding adapter_config.json is a LoRA adapter on MODEL_ID, merged for
-    speed. Any other model_dir is a full model.
+    speed. Any other model_dir is a full model. A hub_model is a Hub causal LM loaded as
+    it is and spread over the GPUs.
     """
 
     def __init__(
@@ -431,12 +432,21 @@ def check_paths(model: Path | None, resume: Path | None, extra: list[str]) -> No
             raise FileNotFoundError(msg)
 
 
+def hub_id(value: str) -> str:
+    if not value.strip():
+        msg = "a Hub model id cannot be empty"
+        raise argparse.ArgumentTypeError(msg)
+    return value
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("--batch-size", type=int, default=16)
     source = parser.add_mutually_exclusive_group()
     _ = source.add_argument("--model", type=Path, help="adapter or full model dir")
-    _ = source.add_argument("--hub-model", help="Hugging Face causal LM id")
+    _ = source.add_argument(
+        "--hub-model", type=hub_id, help="Hugging Face causal LM id"
+    )
     _ = parser.add_argument(
         "--languages", type=lambda x: tuple(x.split(",")), default=LANGUAGES
     )
@@ -474,7 +484,7 @@ def main(argv: list[str] | None = None) -> None:
     name = (
         args.model.name
         if args.model
-        else args.hub_model.rsplit("/", maxsplit=1)[-1]
+        else args.hub_model.replace("/", "--")
         if args.hub_model
         else "base"
     )
