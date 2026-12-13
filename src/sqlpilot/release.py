@@ -5,7 +5,6 @@ are read back from the written files, never passed in.
 """
 
 import json
-import shutil
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
@@ -278,7 +277,8 @@ def write_release(
         )
         for language, path in sorted(dev_extra.items())
     }
-    shutil.rmtree(out / "data", ignore_errors=True)
+    for old in (out / "data").glob("dev_*.jsonl"):
+        old.unlink()
     write_jsonl(out / TRAIN_FILE, rows)
     for language, dev in dev_rows.items():
         write_jsonl(out / f"data/dev_{language}.jsonl", dev)

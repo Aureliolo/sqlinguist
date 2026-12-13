@@ -125,6 +125,14 @@ def test_a_stale_dev_file_from_an_earlier_run_is_removed(tmp_path: Path) -> None
     assert not stale.exists()
 
 
+def test_unrelated_files_in_the_data_folder_survive(tmp_path: Path) -> None:
+    keep = tmp_path / "out/data/keep-me.txt"
+    keep.parent.mkdir(parents=True)
+    _ = keep.write_text("x", encoding="utf-8")
+    main(_inputs(tmp_path))
+    assert keep.exists()
+
+
 def test_the_card_names_languages_and_counts_them_from_the_data(tmp_path: Path) -> None:
     main(_inputs(tmp_path))
     card = (tmp_path / "out/README.md").read_text(encoding="utf-8")
