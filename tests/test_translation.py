@@ -123,6 +123,16 @@ def test_a_literal_the_english_question_lacks_is_not_required() -> None:
     assert len(kept) == 1
 
 
+def test_a_script_or_region_suffix_reads_as_the_base_language() -> None:
+    kept, dropped, _ = join_translations(
+        [DUTCH],
+        [_row("q7", "De-CH", "Zeige Artikel aus [V1] mit Preis über [V2].")],
+        LANGUAGES,
+    )
+    assert not dropped
+    assert [k.language for k in kept] == ["de"]
+
+
 def test_a_repeated_row_is_dropped() -> None:
     same = _row("q7", "de", "[V1] [V2]")
     kept, dropped, _ = join_translations([DUTCH], [same, same], LANGUAGES)

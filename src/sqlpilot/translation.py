@@ -242,6 +242,11 @@ def _content_fault(
     return None
 
 
+def _base_language(code: str | None) -> str | None:
+    """Read zh-Hans or pt-BR as zh or pt: the service adds script and region."""
+    return None if code is None else code.split("-")[0].lower()
+
+
 def join_translations(
     examples: Iterable[Example],
     translated: Sequence[Mapping[str, str | None]],
@@ -276,7 +281,7 @@ def join_translations(
         if row.get("target_language_code") == "original"
     }
     for row in (r for r in translated if r.get("target_language_code") != "original"):
-        language = row.get("target_language_code")
+        language = _base_language(row.get("target_language_code"))
         row_id = row["original_completion"] or ""
         example = by_id.get(row_id)
         if example is None:
