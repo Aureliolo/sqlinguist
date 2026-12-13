@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from sqlpilot.demo import build, main
+from sqlpilot.summary import compare, paired_interval
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -41,26 +42,53 @@ def fixtures() -> tuple[list[Prediction], list[Prediction]]:
     return base, tuned
 
 
-def view(page: str, n: int) -> str:
+def view(page: str, n: str) -> str:
     match = re.search(
-        rf'<section class="view" id="v{n}">(.*?)</section>', page, re.DOTALL
+        rf'<section class="view" id="{n}">(.*?)</section>', page, re.DOTALL
     )
     assert match
     return str(match.group(1))
 
 
-def test_overview_and_one_view_per_language_with_machine_made_marked() -> None:
+def test_nav_links_each_view_by_hash_and_opens_it_by_target_without_script() -> None:
     page = build(*fixtures(), QUESTIONS, {}, ("it",))
     assert len(re.findall(r'<section class="view"', page)) == 3
-    assert page.count('type="radio"') == 3
-    assert "#r2:checked ~ #v2 { display: block; }" in page
-    overview = view(page, 0)
-    assert "it (machine-translated)" in overview
-    assert "<td>en</td><td>14.3%</td><td>78.6%</td><td>14</td>" in overview
+    for name in ("overview", "en", "it"):
+        assert f'<a href="#{name}">' in page
+    assert '<a href="#it">Italian (machine-made)</a>' in page
+    assert '<a href="#en">English</a>' in page
+    assert ".view:target { display: block; }" in page
+    assert ".view:target ~ #overview { display: none; }" in page
+    assert "#it:target ~ nav" in page
+    assert "<script" not in page
+    assert 'type="radio"' not in page
+
+
+def test_header_says_what_the_page_is() -> None:
+    page = build(*fixtures(), QUESTIONS, {}, ())
+    assert "tuned to write SQL from questions in ten languages" in page
+    assert "Spider databases" in page
+
+
+def test_overview_shows_accuracy_bars_and_the_paired_change_per_language() -> None:
+    base, tuned = fixtures()
+    overview = view(build(base, tuned, QUESTIONS, {}, ("it",)), "overview")
+    difference = compare(base, tuned)[0]
+    low, high = paired_interval(
+        [p["correct"] for p in base[:14]], [p["correct"] for p in tuned[:14]]
+    )
+    assert difference.interval == (low, high)
+    assert "English" in overview
+    assert "Italian (machine-made)" in overview
+    assert 'class="bar base" style="width:14.3%"' in overview
+    assert 'class="bar tuned" style="width:78.6%"' in overview
+    assert "14.3% to 78.6%" in overview
+    assert f"{100 * difference.difference:+.1f} points" in overview
+    assert f"({100 * low:+.1f} to {100 * high:+.1f})" in overview
 
 
 def test_examples_are_the_eight_shortest_wins_and_two_shortest_failures() -> None:
-    en = view(build(*fixtures(), QUESTIONS, {}, ()), 1)
+    en = view(build(*fixtures(), QUESTIONS, {}, ()), "en")
     assert en.count('class="ex"') == 8
     assert en.count('class="ex fail"') == 2
     wins, failures = (
@@ -129,10 +157,10 @@ def test_main_writes_a_page(tmp_path: Path) -> None:
         "it",
     ])
     page = (tmp_path / "out" / "index.html").read_text(encoding="utf-8")
-    assert "it (machine-translated)" in page
+    assert "Italian (machine-made)" in page
     assert "http" not in page
-    assert "domanda 0" in view(page, 2)
-    assert "question" not in view(page, 2).replace("<b>question</b>", "")
+    assert "domanda 0" in view(page, "it")
+    assert "question" not in view(page, "it").replace("<b>question</b>", "")
 
 
 def test_a_language_without_a_dev_source_is_a_clear_error(tmp_path: Path) -> None:
@@ -163,10 +191,10 @@ def test_a_language_view_shows_that_language_and_marks_an_english_fallback() -> 
     english = ["how many", "list names", "show ages"]
     german = ["wie viele", "Namen auflisten"]
     page = build(base, tuned, english, {"de": german}, ())
-    de = view(page, 2)
+    de = view(page, "de")
     assert "wie viele" in de
     assert "Namen auflisten" in de
     assert "how many" not in de
     assert "show ages" in de
     assert de.count("English text") == 1
-    assert "wie viele" not in view(page, 1)
+    assert "wie viele" not in view(page, "en")

@@ -15,25 +15,59 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlpilot.pilot import LANGUAGES, dev_file
+from sqlpilot.release import NAMES
 from sqlpilot.summary import compare, load, shared
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from sqlpilot.summary import Prediction
+    from sqlpilot.summary import Difference, Prediction
 
 WINS = 8
 FAILURES = 2
+INTRO = (
+    "A 4B model tuned to write SQL from questions in ten languages, scored by"
+    " running its SQL on the Spider databases. Base is the model before tuning."
+)
 STYLE = """
 html, body { height: 100%; margin: 0; overflow: hidden; }
-body { font: 12px/1.3 sans-serif; display: flex; flex-direction: column; }
-input { display: none; }
-nav { display: flex; gap: 4px; padding: 6px; background: #eee; }
-nav label { padding: 4px 10px; cursor: pointer; border-radius: 4px; }
-.view { display: none; flex: 1; min-height: 0; padding: 8px 12px; overflow: hidden; }
+body {
+  font: 13px/1.3 sans-serif; color: #1a1a1a;
+  display: flex; flex-direction: column;
+}
+header { order: 0; padding: 8px 12px 6px; }
+header h1 { margin: 0; font-size: 16px; }
+header p { margin: 2px 0 0; color: #444; }
+nav {
+  order: 1; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px;
+  background: #eee;
+}
+nav a {
+  padding: 4px 10px; border-radius: 4px; color: inherit; text-decoration: none;
+}
+.view {
+  order: 3; display: none; flex: 1; min-height: 0; padding: 8px 12px;
+  overflow: hidden;
+}
+#overview { display: block; }
+.view:target { display: block; }
+.view:target ~ #overview { display: none; }
+nav a[href="#overview"] { background: #1f5fbf; color: #fff; }
+.view:not(#overview):target ~ nav a[href="#overview"] {
+  background: none; color: inherit;
+}
 h2 { margin: 0 0 6px; font-size: 14px; }
-table { border-collapse: collapse; }
-td, th { padding: 3px 14px 3px 0; text-align: left; }
+.legend { display: flex; gap: 16px; margin: 0 0 6px; }
+.key { display: inline-block; width: 10px; height: 10px; margin-right: 4px; }
+.rows {
+  display: grid; grid-template-columns: 11em minmax(120px, 1fr) 11em 21em;
+  gap: 5px 12px; align-items: center;
+}
+.head { font-weight: bold; }
+.bars { background: #f3f3f3; }
+.bar { height: 9px; margin: 2px 0; }
+.base { background: #8a8f98; }
+.tuned { background: #1f5fbf; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
 .ex { border: 1px solid #ccc; border-radius: 4px; padding: 3px 6px; min-width: 0; }
 .ex.fail { border-color: #c00; background: #fff4f4; }
@@ -41,12 +75,58 @@ td, th { padding: 3px 14px 3px 0; text-align: left; }
 .ex b { display: inline-block; width: 4.5em; }
 .tag { color: #c00; font-weight: bold; }
 """
-
-
 RULE = """
-#rN:checked ~ #vN { display: block; }
-#rN:checked ~ nav label[for=rN] { background: #36c; color: #fff; }
+#N:target ~ nav a[href="#N"] { background: #1f5fbf; color: #fff; }
 """
+
+
+def _label(language: str, machine_made: Sequence[str]) -> str:
+    name = NAMES.get(language, language)
+    return f"{name} (machine-made)" if language in machine_made else name
+
+
+def _tab(name: str, machine_made: Sequence[str]) -> str:
+    return "Overview" if name == "overview" else _label(name, machine_made)
+
+
+def _points(value: float) -> str:
+    return f"{100 * value:+.1f}"
+
+
+def _row(d: Difference, machine_made: Sequence[str]) -> str:
+    first, second = 100 * d.first_accuracy, 100 * d.second_accuracy
+    low, high = _points(d.interval[0]), _points(d.interval[1])
+    return "".join([
+        f"<div>{_text(_label(d.language, machine_made))}</div>",
+        '<div class="bars">',
+        f'<div class="bar base" style="width:{first:.1f}%"></div>',
+        f'<div class="bar tuned" style="width:{second:.1f}%"></div>',
+        "</div>",
+        f"<div>{first:.1f}% to {second:.1f}%</div>",
+        f"<div><strong>{_points(d.difference)} points</strong> ",
+        f"({low} to {high}), {d.questions} questions</div>",
+    ])
+
+
+def _overview(differences: Sequence[Difference], machine_made: Sequence[str]) -> str:
+    rows = "".join(_row(d, machine_made) for d in differences)
+    return "".join([
+        "<h2>Execution accuracy by language, base against tuned</h2>",
+        '<p class="legend"><span><span class="key base"></span>base</span>',
+        '<span><span class="key tuned"></span>tuned</span>',
+        "<span>Bars run from 0 to 100%.</span></p>",
+        '<div class="rows">',
+        *(
+            f'<div class="head">{name}</div>'
+            for name in (
+                "language",
+                "accuracy",
+                "base to tuned",
+                "change in points (95% interval)",
+            )
+        ),
+        f"{rows}</div>",
+    ])
 
 
 def _text(value: str) -> str:
@@ -70,7 +150,7 @@ def _example(
 
 
 def _view(
-    language: str,
+    label: str,
     base: dict[int, Prediction],
     tuned: dict[int, Prediction],
     questions: Sequence[str],
@@ -103,7 +183,7 @@ def _view(
 
     cards = [card(i, fail=False) for i in pick(tuned_right=True, count=WINS)]
     cards += [card(i, fail=True) for i in pick(tuned_right=False, count=FAILURES)]
-    heading = f"{_text(language)}: tuned right and base wrong, then failures of both"
+    heading = f"{_text(label)}: tuned right and base wrong, then failures of both"
     return f'<h2>{heading}</h2><div class="grid">{"".join(cards)}</div>'
 
 
@@ -133,35 +213,15 @@ def build(
         for predictions in (base, tuned)
     )
     names = ["overview", *(d.language for d in differences)]
-    radios = "".join(
-        f'<input type="radio" name="v" id="r{n}"{" checked" if n == 0 else ""}>'
-        for n in range(len(names))
-    )
     tabs = "".join(
-        f'<label for="r{n}">{_text(name)}</label>' for n, name in enumerate(names)
+        f'<a href="#{_text(n)}">{_text(_tab(n, machine_made))}</a>' for n in names
     )
-    rules = "".join(RULE.replace("N", str(n)) for n in range(len(names)))
-    rows = "".join(
-        "".join([
-            f"<tr><td>{_text(d.language)}",
-            " (machine-translated)" if d.language in machine_made else "",
-            f"</td><td>{100 * d.first_accuracy:.1f}%</td>",
-            f"<td>{100 * d.second_accuracy:.1f}%</td><td>{d.questions}</td></tr>",
-        ])
-        for d in differences
-    )
+    rules = "".join(RULE.replace("N", n) for n in names[1:])
     views = [
         "".join([
-            '<section class="view" id="v0"><h2>Execution accuracy</h2><table>',
-            "<tr><th>language</th><th>base</th><th>tuned</th><th>questions</th></tr>",
-            f"{rows}</table></section>",
-        ])
-    ]
-    views.extend(
-        "".join([
-            f'<section class="view" id="v{n}">',
+            f'<section class="view" id="{_text(d.language)}">',
             _view(
-                d.language,
+                _label(d.language, machine_made),
                 base_by[d.language],
                 tuned_by[d.language],
                 translated.get(d.language, english),
@@ -169,12 +229,18 @@ def build(
             ),
             "</section>",
         ])
-        for n, d in enumerate(differences, start=1)
+        for d in differences
+    ]
+    overview = (
+        f'<section class="view" id="overview">'
+        f"{_overview(differences, machine_made)}</section>"
     )
     return "".join([
         '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
         f"<title>Base against tuned</title><style>{STYLE}{rules}</style></head><body>",
-        f"{radios}<nav>{tabs}</nav>{''.join(views)}</body></html>\n",
+        f"<header><h1>SQL from questions in ten languages</h1><p>{INTRO}</p></header>",
+        f"{''.join(views)}{overview}<nav>{tabs}</nav></body></html>\n",
     ])
 
 
