@@ -13,6 +13,7 @@ pilot-summary = "sqlpilot.summary:main"
 pilot-kaggle = "sqlpilot.kaggle_cli:main"
 sqlpilot-data = "sqlpilot.data_cli:main"
 pilot-charts = "sqlpilot.charts:main"
+pilot-demo = "sqlpilot.demo:main"
 
 [dependency-groups]
 charts = [

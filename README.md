@@ -85,6 +85,14 @@ The charts need matplotlib, which is in the `charts` dependency group (synced by
 uv run pilot-charts out/predictions-base.jsonl out/predictions-tuned.jsonl --dev-json dev_en.json --out charts
 ```
 
+## Demo page
+
+One command writes `index.html`, a single static page with an overview and one view per language. Each language shows up to 8 questions the tuned model gets right and the base model wrong (shortest question first, ties by id) and 2 that both get wrong. Questions are the English ones from `DEV_JSON`.
+
+```
+uv run pilot-demo out/predictions-base.jsonl out/predictions-tuned.jsonl --dev-json dev_en.json --out demo
+```
+
 ## Short rerun
 
 `--limit N` scores a seeded sample of N question indices. The same indices are used in every language and every run, so base and tuned stay paired. `pilot-kaggle push --limit N` forwards it.
