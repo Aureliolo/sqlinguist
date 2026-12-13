@@ -14,6 +14,7 @@ pilot-kaggle = "sqlpilot.kaggle_cli:main"
 sqlpilot-data = "sqlpilot.data_cli:main"
 pilot-charts = "sqlpilot.charts:main"
 pilot-demo = "sqlpilot.demo:main"
+sqlpilot-card = "sqlpilot.card:main"
 
 [dependency-groups]
 charts = [

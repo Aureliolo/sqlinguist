@@ -252,11 +252,11 @@ def by_hardness(
     return rows
 
 
-def _percent(value: float) -> str:
+def percent(value: float) -> str:
     return f"{100 * value:.1f}%"
 
 
-def _signed(value: float) -> str:
+def signed(value: float) -> str:
     return f"{100 * value:+.1f}"
 
 
@@ -264,10 +264,10 @@ def _line(row: LanguageSummary) -> str:
     return "  ".join([
         row.language,
         str(row.questions),
-        _percent(row.accuracy),
-        f"[{_percent(row.interval[0])}, {_percent(row.interval[1])}]",
-        _signed(row.gap),
-        f"[{_signed(row.gap_interval[0])}, {_signed(row.gap_interval[1])}]",
+        percent(row.accuracy),
+        f"[{percent(row.interval[0])}, {percent(row.interval[1])}]",
+        signed(row.gap),
+        f"[{signed(row.gap_interval[0])}, {signed(row.gap_interval[1])}]",
         f"{row.median_seconds:.2f}",
         str(row.out_of_memory),
     ])
@@ -301,10 +301,10 @@ def main(argv: list[str] | None = None) -> None:
             "  ".join([
                 d.language,
                 str(d.questions),
-                _percent(d.first_accuracy),
-                _percent(d.second_accuracy),
-                _signed(d.difference),
-                f"[{_signed(d.interval[0])}, {_signed(d.interval[1])}]",
+                percent(d.first_accuracy),
+                percent(d.second_accuracy),
+                signed(d.difference),
+                f"[{signed(d.interval[0])}, {signed(d.interval[1])}]",
                 str(d.test.only_first),
                 str(d.test.only_second),
                 f"{d.test.p_value:.4f}",
@@ -320,10 +320,10 @@ def main(argv: list[str] | None = None) -> None:
                         h.language,
                         h.hardness,
                         str(h.questions),
-                        _percent(h.first_accuracy),
-                        _percent(h.second_accuracy),
-                        _signed(h.second_accuracy - h.first_accuracy),
-                        f"[{_signed(h.interval[0])}, {_signed(h.interval[1])}]",
+                        percent(h.first_accuracy),
+                        percent(h.second_accuracy),
+                        signed(h.second_accuracy - h.first_accuracy),
+                        f"[{signed(h.interval[0])}, {signed(h.interval[1])}]",
                     ])
                     for h in by_hardness(base, tuned, load_hardness(args.by_hardness))
                 ),
