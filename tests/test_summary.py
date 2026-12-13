@@ -1,11 +1,19 @@
 """Per-language accuracy, intervals, gaps and timing from a predictions file."""
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from sqlpilot.summary import compare, load, main, mcnemar, summarise
+from sqlpilot.summary import (
+    by_hardness,
+    compare,
+    load,
+    load_hardness,
+    main,
+    mcnemar,
+    summarise,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -154,3 +162,77 @@ def test_main_compare_prints_one_line_per_language(
     assert lines[2].split()[-1] == "1.0000"
     with pytest.raises(SystemExit):
         main([])
+
+
+def parsed(
+    *,
+    columns: int = 1,
+    where: bool = False,
+    group: bool = False,
+    order: bool = False,
+    limit: bool = False,
+) -> dict[str, Any]:
+    column = [0, [0, 1, False], None]
+    return {
+        "select": [False, [column] * columns],
+        "from": {"table_units": [["table_unit", 0]], "conds": []},
+        "where": [[False, 2, column, 1, None]] if where else [],
+        "groupBy": [[0, 1, False]] if group else [],
+        "having": [],
+        "orderBy": ["asc", [column]] if order else [],
+        "limit": 3 if limit else None,
+        "intersect": None,
+        "except": None,
+        "union": None,
+    }
+
+
+LABELLED = [
+    parsed(),
+    parsed(columns=2, where=True),
+    parsed(where=True, group=True, order=True),
+    parsed(where=True, group=True, order=True, limit=True),
+]
+
+
+def test_hardness_labels_come_from_the_parsed_sql_of_a_dev_file(tmp_path: Path) -> None:
+    path = tmp_path / "dev.json"
+    _ = path.write_text(json.dumps([{"sql": s} for s in LABELLED]), encoding="utf-8")
+    assert load_hardness(path) == ["easy", "medium", "hard", "extra"]
+
+
+def test_by_hardness_pairs_questions_by_index_within_a_language() -> None:
+    labels = ["easy", "easy", "hard", "hard"]
+    base = [record(i, "en", correct=i == 0) for i in range(4)]
+    tuned = [record(i, "en", correct=i != 3) for i in range(4)]
+    rows = by_hardness(base, tuned, labels)
+    assert [(r.language, r.hardness, r.questions) for r in rows] == [
+        ("en", "easy", 2),
+        ("en", "hard", 2),
+    ]
+    assert (rows[0].first_accuracy, rows[0].second_accuracy) == (0.5, 1.0)
+    assert (rows[1].first_accuracy, rows[1].second_accuracy) == (0.0, 0.5)
+    with pytest.raises(ValueError, match="no label"):
+        _ = by_hardness(base, tuned, labels[:2])
+
+
+def test_main_compare_by_hardness_prints_the_table(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dev_json = tmp_path / "dev.json"
+    _ = dev_json.write_text(json.dumps([{"sql": s} for s in LABELLED]), "utf-8")
+    paths = [tmp_path / "base.jsonl", tmp_path / "tuned.jsonl"]
+    for path, correct in zip(paths, ([False] * 4, [True] * 4), strict=True):
+        rows = [record(i, "en", correct=c) for i, c in enumerate(correct)]
+        _ = path.write_text("".join(json.dumps(r) + "\n" for r in rows), "utf-8")
+    main(["--compare", *map(str, paths), "--by-hardness", str(dev_json)])
+    lines = capsys.readouterr().out.splitlines()
+    table = lines[lines.index("language  hardness  questions  base  tuned") + 1 :]
+    assert table == [
+        "en  easy  1  0.0%  100.0%",
+        "en  medium  1  0.0%  100.0%",
+        "en  hard  1  0.0%  100.0%",
+        "en  extra  1  0.0%  100.0%",
+    ]
+    with pytest.raises(SystemExit):
+        main([str(paths[0]), "--by-hardness", str(dev_json)])

@@ -1,7 +1,7 @@
 """Push the pilot as a Kaggle kernel on a T4 with internet, and pull its output.
 
 Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH] [--languages en,de]
-                         [--extra LANG=PATH] [--resume PATH] [--single-turn]
+                         [--extra LANG=PATH] [--resume PATH] [--single-turn] [--limit N]
        pilot-kaggle pull --user NAME --out DIR
 Needs KAGGLE_API_TOKEN in the environment.
 """
@@ -102,6 +102,7 @@ def pilot_args(args: argparse.Namespace) -> list[str]:
         "--model": args.model,
         "--languages": args.languages,
         "--resume": args.resume,
+        "--limit": None if args.limit is None else str(args.limit),
     }
     given = [
         x for key, value in options.items() if value is not None for x in (key, value)
@@ -121,6 +122,9 @@ def main(argv: list[str] | None = None) -> None:
     _ = push.add_argument("--languages")
     _ = push.add_argument("--extra", action="append", default=[], help="LANG=PATH")
     _ = push.add_argument("--resume", help="kernel path of a partial predictions file")
+    _ = push.add_argument(
+        "--limit", type=int, help="score only N questions per language"
+    )
     _ = push.add_argument(
         "--single-turn",
         action="store_true",

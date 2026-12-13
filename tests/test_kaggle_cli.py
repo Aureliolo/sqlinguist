@@ -78,12 +78,32 @@ def test_push_options_become_pilot_arguments() -> None:
         resume="/r",
         extra=["it=/x", "hi=/y"],
         single_turn=True,
+        limit=None,
     )
     assert pilot_args(parsed) == [
         "--model", "/m", "--languages", "en,it", "--resume", "/r",
         "--extra", "it=/x", "--extra", "hi=/y", "--single-turn",
     ]  # fmt: skip
     empty = argparse.Namespace(
-        model=None, languages=None, resume=None, extra=[], single_turn=False
+        model=None,
+        languages=None,
+        resume=None,
+        extra=[],
+        single_turn=False,
+        limit=None,
     )
     assert pilot_args(empty) == []
+    limited = argparse.Namespace(
+        model=None,
+        languages=None,
+        resume=None,
+        extra=[],
+        single_turn=False,
+        limit=50,
+    )
+    assert pilot_args(limited) == ["--limit", "50"]
+
+
+def test_limit_is_forwarded_to_the_kernel(tmp_path: Path) -> None:
+    stage(tmp_path, "someone", [], ["--limit", "50"])
+    assert "    main(['--limit', '50'])" in (tmp_path / "pilot.py").read_text("utf-8")

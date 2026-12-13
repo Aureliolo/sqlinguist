@@ -1,7 +1,7 @@
 """Print accuracy per language with paired bootstrap intervals from a predictions file.
 
 Usage: pilot-summary PREDICTIONS_JSONL
-       pilot-summary --compare BASE_JSONL TUNED_JSONL
+       pilot-summary --compare BASE_JSONL TUNED_JSONL [--by-hardness DEV_JSON]
 """
 
 import argparse
@@ -11,11 +11,17 @@ import random
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
+
+from sqlpilot.hardness import hardness
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 BASELINE = "en"
 RESAMPLES = 2000
 SEED = 0
+LEVELS = ("easy", "medium", "hard", "extra")
 METRIC = "Metric: execution accuracy, test-suite-sql-eval exec_eval, original database"
 
 
@@ -170,6 +176,57 @@ def compare(first: list[Prediction], second: list[Prediction]) -> list[Differenc
     return results
 
 
+def load_hardness(dev_json: Path) -> list[str]:
+    """Label each item of a Spider dev file by its parsed `sql`, in file order."""
+    items = json.loads(dev_json.read_text(encoding="utf-8"))
+    return [hardness(item["sql"]) for item in items]
+
+
+@dataclass(frozen=True)
+class HardnessRow:
+    language: str
+    hardness: str
+    questions: int
+    first_accuracy: float
+    second_accuracy: float
+
+
+def by_hardness(
+    first: list[Prediction], second: list[Prediction], labels: Sequence[str]
+) -> list[HardnessRow]:
+    """Per language and level, both accuracies on the questions both files answered.
+
+    A question id is its index in the dev file that labels came from.
+    """
+    right = [
+        {(p["language"], p["id"]): p["correct"] for p in predictions}
+        for predictions in (first, second)
+    ]
+    out_of_range = sorted({i for _, i in right[0] if not 0 <= i < len(labels)})
+    if out_of_range:
+        msg = f"question id {out_of_range[0]} has no label among {len(labels)}"
+        raise ValueError(msg)
+    rows: list[HardnessRow] = []
+    for language in dict.fromkeys(p["language"] for p in first):
+        for level in LEVELS:
+            keys = [
+                key
+                for key in right[0]
+                if key[0] == language and key in right[1] and labels[key[1]] == level
+            ]
+            if keys:
+                rows.append(
+                    HardnessRow(
+                        language,
+                        level,
+                        len(keys),
+                        sum(right[0][k] for k in keys) / len(keys),
+                        sum(right[1][k] for k in keys) / len(keys),
+                    )
+                )
+    return rows
+
+
 def _percent(value: float) -> str:
     return f"{100 * value:.1f}%"
 
@@ -197,9 +254,17 @@ def main(argv: list[str] | None = None) -> None:
     _ = parser.add_argument(
         "--compare", type=Path, nargs=2, metavar=("BASE", "TUNED"), help="two files"
     )
+    _ = parser.add_argument(
+        "--by-hardness",
+        type=Path,
+        metavar="DEV_JSON",
+        help="with --compare: add accuracy per hardness level, from MultiSpider dev_en",
+    )
     args = parser.parse_args(argv)
     if bool(args.predictions) == bool(args.compare):
         parser.error("give one predictions file, or --compare BASE TUNED")
+    if args.by_hardness and not args.compare:
+        parser.error("--by-hardness needs --compare")
     if args.compare:
         base, tuned = (load(path) for path in args.compare)
         columns = (
@@ -221,6 +286,21 @@ def main(argv: list[str] | None = None) -> None:
             ])
             for d in compare(base, tuned)
         )
+        if args.by_hardness:
+            lines.extend([
+                "",
+                "language  hardness  questions  base  tuned",
+                *(
+                    "  ".join([
+                        h.language,
+                        h.hardness,
+                        str(h.questions),
+                        _percent(h.first_accuracy),
+                        _percent(h.second_accuracy),
+                    ])
+                    for h in by_hardness(base, tuned, load_hardness(args.by_hardness))
+                ),
+            ])
         print("\n".join(lines))  # ruff: ignore[print] - the command's output
         return
     header = [

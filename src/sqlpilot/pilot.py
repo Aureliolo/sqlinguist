@@ -7,7 +7,8 @@ db_id. It differs in the extraction, which keeps the first statement, and in bat
 FP16 decoding.
 
 Usage: python pilot.py [--batch-size N] [--output DIR] [--model DIR] [--languages en,de]
-       [--extra LANG=FILE] [--resume FILE] [--single-turn]
+       [--extra LANG=FILE] [--resume FILE] [--single-turn] [--limit N]
+--limit scores the same N seeded-random question indices in every language and run.
 It scores one model: the base model, a PEFT LoRA adapter directory or a full model
 directory. It appends to DIR/predictions-NAME.jsonl after every batch and resumes from
 that file, or from --resume, which must carry the same name.
@@ -16,6 +17,7 @@ that file, or from --resume, which must carry the same name.
 import argparse
 import importlib
 import json
+import random
 import re
 import shutil
 import sqlite3
@@ -39,6 +41,7 @@ QUOTES = {"'": "'", '"': '"', "`": "`", "[": "]"}
 FENCE_TAGS = "sql|sqlite|sqlite3|mysql|postgresql|postgres|pgsql|plsql|tsql"
 LANGUAGES = ("en", "de", "fr", "ja", "zh", "es", "vi", "pt")
 MODEL_ID = "Qwen/Qwen3.5-4B"
+SAMPLE_SEED = 0
 DOWNLOAD_TIMEOUT_SECONDS = 60
 DATASET_URL = (
     "https://huggingface.co/datasets/dreamerdeo/multispider/resolve/main/dataset/"
@@ -131,6 +134,19 @@ def load_questions(
         for language, items in files.items()
         for index, item in enumerate(items)
     ]
+
+
+def limit_questions(questions: list[Question], limit: int) -> list[Question]:
+    """Keep a seeded sample of limit indices, the same in every language.
+
+    The languages line up by index, so one index set keeps base and tuned runs paired.
+    """
+    indices = sorted({q.id for q in questions})
+    if limit >= len(indices):
+        return questions
+    rng = random.Random(SAMPLE_SEED)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - a reproducible sample, not security
+    chosen = set(rng.sample(indices, limit))
+    return [q for q in questions if q.id in chosen]
 
 
 def schema_of(db_path: Path) -> str:
@@ -413,6 +429,11 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="send the system text inside the user turn, as a raw-trained model saw it",
     )
+    _ = parser.add_argument(
+        "--limit",
+        type=int,
+        help="score only N question indices, the same in every language and run",
+    )
     _ = parser.add_argument("--resume", type=Path, help="partial predictions file")
     _ = parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
     _ = parser.add_argument(
@@ -422,7 +443,11 @@ def main(argv: list[str] | None = None) -> None:
     check_paths(args.model, args.resume, args.extra)
     local = {k: Path(v) for k, _, v in (x.partition("=") for x in args.extra)}
     languages = (*args.languages, *(x for x in local if x not in args.languages))
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be at least 1")
     questions = load_questions(args.data, languages, local)
+    if args.limit is not None:
+        questions = limit_questions(questions, args.limit)
     args.output.mkdir(parents=True, exist_ok=True)
     output = (
         args.output / f"predictions-{args.model.name if args.model else 'base'}.jsonl"

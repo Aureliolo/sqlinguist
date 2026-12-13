@@ -22,6 +22,7 @@ from sqlpilot.pilot import (
     dev_file,
     extract_sql,
     fetch,
+    limit_questions,
     load_questions,
     main,
     run,
@@ -749,3 +750,21 @@ def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
             "--resume",
             str(partial),
         ])
+
+
+def test_limit_keeps_the_same_seeded_indices_in_every_language(db: Path) -> None:
+    many = [
+        Question(i, language, db, f"question {i}", "SELECT name FROM singer")
+        for language in ("en", "de", "fr")
+        for i in range(200)
+    ]
+    kept = limit_questions(many, 20)
+    by_language = {
+        language: [q.id for q in kept if q.language == language]
+        for language in ("en", "de", "fr")
+    }
+    assert by_language["en"] == by_language["de"] == by_language["fr"]
+    assert len(by_language["en"]) == 20
+    assert by_language["en"] != list(range(20))
+    assert limit_questions(many, 20) == kept
+    assert limit_questions(many, 500) == many

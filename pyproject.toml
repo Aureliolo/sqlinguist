@@ -12,8 +12,12 @@ dependencies = ["sqlparse>=0.6.1"]
 pilot-summary = "sqlpilot.summary:main"
 pilot-kaggle = "sqlpilot.kaggle_cli:main"
 sqlpilot-data = "sqlpilot.data_cli:main"
+pilot-charts = "sqlpilot.charts:main"
 
 [dependency-groups]
+charts = [
+    "matplotlib>=3.11.2",
+]
 dev = [
     "kaggle>=2.2.5",
     "poethepoet>=0.49.0",
@@ -24,6 +28,9 @@ dev = [
     "ty>=1.4.0",
     "vulture>=2.16",
 ]
+
+[tool.uv]
+default-groups = ["dev", "charts"]
 
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14"]
