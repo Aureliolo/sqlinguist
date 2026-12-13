@@ -184,7 +184,7 @@ def _front_matter(
         f"base_model: {MODEL_ID}",
         f"license: {_quoted(licence)}",
         "language:",
-        *(f"- {language}" for language in languages),
+        *(f"- {_quoted(language)}" for language in languages),
         "datasets:",
         f"- {_quoted(hf_dataset)}",
         "tags:",

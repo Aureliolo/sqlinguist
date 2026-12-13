@@ -18,6 +18,8 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from sqlpilot.pilot import hub_id
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -147,13 +149,6 @@ def kernel_path_errors(args: argparse.Namespace) -> list[str]:
         for flag, value in given
         if value is not None and not value.startswith("/kaggle/")
     ]
-
-
-def hub_id(value: str) -> str:
-    if not value.strip():
-        msg = "a Hub model id cannot be empty"
-        raise argparse.ArgumentTypeError(msg)
-    return value
 
 
 def main(argv: list[str] | None = None) -> None:

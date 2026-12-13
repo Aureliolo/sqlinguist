@@ -106,7 +106,7 @@ def test_front_matter_for_a_full_model_and_for_an_adapter(tmp_path: Path) -> Non
     assert "library_name: transformers" in head
     assert "lora" not in head
     assert "pipeline_tag: text-generation" in head
-    assert "- en\n- de\n- it\n" in head
+    assert '- "en"\n- "de"\n- "it"\n' in head
     assert "value: 50.0" in head
     adapter = _run(tmp_path, {}, ("train_db",), "--adapter").split("---")[1]
     assert "library_name: peft" in adapter
@@ -258,6 +258,15 @@ def test_front_matter_ids_are_quoted_so_yaml_keeps_them_text(
     assert f'license: "{value}"' in head
     assert f'- "{value}"' in head
     assert f'type: "{value}"' in head
+
+
+def test_language_codes_are_quoted_so_norwegian_is_not_a_boolean(
+    tmp_path: Path,
+) -> None:
+    card = _run(
+        tmp_path, {}, ("train_db",), "--machine-made", "no", languages=("en", "no")
+    )
+    assert '- "no"' in card.split("---")[1]
 
 
 def _options() -> CardOptions:
