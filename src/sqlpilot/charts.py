@@ -17,6 +17,7 @@ from sqlpilot.summary import (
     by_hardness,
     load,
     load_hardness,
+    order,
     shared,
     summarise,
 )
@@ -47,12 +48,6 @@ def positions(languages: Sequence[str], machine_made: Sequence[str]) -> list[flo
     return [placed[x] for x in languages]
 
 
-def _order(languages: Sequence[str], machine_made: Sequence[str]) -> list[str]:
-    return [x for x in languages if x not in machine_made] + [
-        x for x in languages if x in machine_made
-    ]
-
-
 def _frame(
     figure: Figure, languages: Sequence[str], machine_made: Sequence[str]
 ) -> None:
@@ -81,7 +76,7 @@ def accuracy_chart(
 ) -> Figure:
     """Accuracy per language for base and tuned, with 95% interval whiskers."""
     rows = [{r.language: r for r in summarise(p)} for p in shared(base, tuned)]
-    languages = _order([x for x in rows[0] if x in rows[1]], machine_made)
+    languages = order([x for x in rows[0] if x in rows[1]], machine_made)
     xs = positions(languages, machine_made)
     figure = Figure(figsize=(9, 4.5), layout="constrained")
     axes: Any = figure.subplots()
@@ -122,7 +117,7 @@ def hardness_chart(
 ) -> Figure:
     """Tuned minus base accuracy per Spider hardness level, with 95% intervals."""
     rows = by_hardness(base, tuned, labels)
-    languages = _order(list(dict.fromkeys(r.language for r in rows)), machine_made)
+    languages = order(list(dict.fromkeys(r.language for r in rows)), machine_made)
     xs = positions(languages, machine_made)
     figure = Figure(figsize=(10, 4.5), layout="constrained")
     axes: Any = figure.subplots()
@@ -168,6 +163,18 @@ def _save(figure: Figure, path: Path) -> None:
     cast("Any", figure).savefig(path, dpi=150)
 
 
+def write_charts(
+    base: list[Prediction],
+    tuned: list[Prediction],
+    labels: Sequence[str],
+    machine_made: Sequence[str],
+    out: Path,
+) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    _save(accuracy_chart(base, tuned, machine_made), out / "accuracy.png")
+    _save(hardness_chart(base, tuned, labels, machine_made), out / "hardness.png")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("base", type=Path)
@@ -181,13 +188,12 @@ def main(argv: list[str] | None = None) -> None:
         help="comma-separated languages whose questions were machine translated",
     )
     args = parser.parse_args(argv)
-    base, tuned = load(args.base), load(args.tuned)
-    args.out.mkdir(parents=True, exist_ok=True)
-    _save(accuracy_chart(base, tuned, args.machine_made), args.out / "accuracy.png")
-    labels = load_hardness(args.dev_json)
-    _save(
-        hardness_chart(base, tuned, labels, args.machine_made),
-        args.out / "hardness.png",
+    write_charts(
+        load(args.base),
+        load(args.tuned),
+        load_hardness(args.dev_json),
+        args.machine_made,
+        args.out,
     )
 
 

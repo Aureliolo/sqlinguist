@@ -2,19 +2,21 @@
 
 Usage: sqlpilot-card BASE_JSONL TUNED_JSONL --dev-json DEV_EN --training TRAINING_JSON
        --hf-dataset ID --license ID --out DIR [--machine-made it,hi] [--adapter]
+       [--single-turn]
 TRAINING_JSON is a dict. The keys method, rank, alpha, epochs, learning_rate, rows
-and platform are printed when present. The key train_file is required: it names a JSONL
-file of training rows with a db_id each, checked against the dev databases. The card
-is refused when the rows are empty or share a database with dev.
+and platform are printed when present. The key train_file is required: it names a
+JSONL file of training rows with a db_id each, relative to TRAINING_JSON's folder,
+checked against the dev databases. The card is refused when the rows are empty or
+share a database with dev.
 """
 
 import argparse
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlpilot import charts
 from sqlpilot.pilot import MODEL_ID, SYSTEM_PROMPT, build_prompt
 from sqlpilot.release import DEV_NAMES
 from sqlpilot.spiderdata import db_ids_of
@@ -25,6 +27,7 @@ from sqlpilot.summary import (
     compare,
     load,
     load_hardness,
+    order,
     percent,
     shared,
     signed,
@@ -45,10 +48,23 @@ SCORING = (
     " with the result of the gold SQL. Changes are tuned minus base, with a paired"
     " bootstrap 95% interval over the questions both models answered."
 )
-TEMPLATE_NOTE = (
-    "The system text goes inside the user turn, as in the evaluation. The user turn"
-    " is the system text, a blank line, then the schema and question."
+SINGLE_TURN_NOTE = (
+    "The system text goes inside the user turn. The user turn is the system text,"
+    " a blank line, then the schema and question."
 )
+SYSTEM_TURN_NOTE = (
+    "The system text is the system turn. The user turn is the schema and question."
+)
+MULTISPIDER_NOTE = (
+    "MultiSpider dev (the with_English_value variant: gold SQL, schema and values"
+    " stay English, questions are human post-edited) for {languages}."
+)
+NAME = "SQLinguist-4B"
+MULTISPIDER = "dreamerdeo/multispider"
+PORTUGUESE = "Marchanjo/spider-pt"
+MULTISPIDER_LANGUAGES = ("en", "de", "es", "fr", "ja", "zh", "vi")
+DATASET_ID = re.compile(r"[\w.-]+(/[\w.-]+)?")
+LICENSE_ID = re.compile(r"[\w.-]+")
 
 
 def _name(language: str) -> str:
@@ -58,6 +74,16 @@ def _name(language: str) -> str:
 def _languages(predictions: list[Prediction]) -> list[str]:
     found = list(dict.fromkeys(p["language"] for p in predictions))
     return sorted(found, key=lambda language: language != BASELINE)
+
+
+def _same_questions(predictions: list[Prediction], languages: list[str]) -> None:
+    """Refuse languages with different ids: the chart would re-score them."""
+    ids = {x: {p["id"] for p in predictions if p["language"] == x} for x in languages}
+    union = {i for found in ids.values() for i in found}
+    short = [x for x in languages if ids[x] != union]
+    if short:
+        msg = f"languages answered different questions: {', '.join(short)}"
+        raise ValueError(msg)
 
 
 def _table(header: list[str], lines: list[list[str]]) -> list[str]:
@@ -75,14 +101,47 @@ def _change(first: float, second: float, interval: tuple[float, float]) -> list[
     ]
 
 
+def _provenance(languages: list[str], machine_made: tuple[str, ...]) -> list[str]:
+    multi = [x for x in MULTISPIDER_LANGUAGES if x in languages]
+    machine = [x for x in languages if x in machine_made]
+    parts = [
+        MULTISPIDER_NOTE.format(languages=", ".join(multi)) if multi else "",
+        "Portuguese comes from spider-pt (machine translation plus manual revision)."
+        if "pt" in languages
+        else "",
+        f"{', '.join(machine)} are our own machine translation of Spider dev."
+        if machine
+        else "",
+        "All sets build on Spider (Yu et al., 2018).",
+    ]
+    return ["## Test sets", "", " ".join(x for x in parts if x), ""]
+
+
+def _dataset(
+    language: str, hf_dataset: str, machine_made: tuple[str, ...]
+) -> list[str]:
+    if language in machine_made:
+        name = f"Spider dev {language} (machine-translated)"
+        return [
+            f"      name: {name}",
+            f"      type: {hf_dataset}",
+            f"      config: dev_{language}",
+        ]
+    source = PORTUGUESE if language == "pt" else MULTISPIDER
+    return [f"      name: Spider dev {language}", f"      type: {source}"]
+
+
 def _front_matter(
     languages: list[str],
     accuracy: dict[str, float],
-    hf_dataset: str,
-    licence: str,
-    *,
-    adapter: bool,
+    options: CardOptions,
 ) -> list[str]:
+    hf_dataset, licence = options.hf_dataset, options.licence
+    for value, pattern in ((hf_dataset, DATASET_ID), (licence, LICENSE_ID)):
+        if not pattern.fullmatch(value):
+            msg = f"not a valid front matter id: {value!r}"
+            raise ValueError(msg)
+    adapter = options.adapter
     lines = [
         "---",
         f"base_model: {MODEL_ID}",
@@ -99,7 +158,7 @@ def _front_matter(
         "pipeline_tag: text-generation",
         f"library_name: {'peft' if adapter else 'transformers'}",
         "model-index:",
-        "- name: Multilingual text-to-SQL",
+        f"- name: {NAME}",
         "  results:",
     ]
     for language in languages:
@@ -107,8 +166,7 @@ def _front_matter(
             "  - task:",
             "      type: text-generation",
             "    dataset:",
-            f"      name: Spider dev {language}",
-            f"      type: spider-dev-{language}",
+            *_dataset(language, hf_dataset, options.machine_made),
             "    metrics:",
             "    - type: accuracy",
             "      name: execution accuracy",
@@ -117,7 +175,7 @@ def _front_matter(
     return [*lines, "---", ""]
 
 
-def _usage(model_id: str, *, adapter: bool) -> list[str]:
+def _usage(model_id: str, *, adapter: bool, single_turn: bool) -> list[str]:
     template = build_prompt("{schema}", "{question}")
     load_lines = (
         [
@@ -133,11 +191,19 @@ def _usage(model_id: str, *, adapter: bool) -> list[str]:
             ")",
         ]
     )
-    tokenizer_id = MODEL_ID
+    tokenizer_id = MODEL_ID if adapter else model_id
+    messages = (
+        ['messages = [{"role": "user", "content": f"{SYSTEM_PROMPT}\\n\\n{prompt}"}]']
+        if single_turn
+        else [
+            'messages = [{"role": "system", "content": SYSTEM_PROMPT},',
+            '            {"role": "user", "content": prompt}]',
+        ]
+    )
     return [
         "## How to use",
         "",
-        TEMPLATE_NOTE,
+        SINGLE_TURN_NOTE if single_turn else SYSTEM_TURN_NOTE,
         "",
         "````python",
         "import torch",
@@ -151,7 +217,7 @@ def _usage(model_id: str, *, adapter: bool) -> list[str]:
         *load_lines,
         "",
         'prompt = USER_TEMPLATE.format(schema="CREATE TABLE ...", question="...")',
-        'messages = [{"role": "user", "content": f"{SYSTEM_PROMPT}\\n\\n{prompt}"}]',
+        *messages,
         "text = tokenizer.apply_chat_template(",
         "    messages, tokenize=False, add_generation_prompt=True,",
         "    enable_thinking=False,",
@@ -179,12 +245,12 @@ def _training(training: dict[str, Any]) -> list[str]:
     ]
 
 
-def _disjoint(dev_json: Path, training: dict[str, Any]) -> str:
+def _disjoint(dev_json: Path, training: dict[str, Any], folder: Path) -> str:
     """Return the no-shared-database sentence, or raise when the check cannot pass."""
     if "train_file" not in training:
         msg = "training JSON needs train_file for the contamination check"
         raise ValueError(msg)
-    path = Path(training["train_file"])
+    path = folder / training["train_file"]
     train = {
         json.loads(line)["db_id"]
         for line in path.read_text(encoding="utf-8").splitlines()
@@ -226,6 +292,11 @@ def _limitations(
             " Other schemas, other SQL dialects and other benchmarks are untested."
         ),
         "",
+        (
+            "Spider dev has been public since 2018 and may be in the base model's"
+            " pretraining. That affects base and tuned alike."
+        ),
+        "",
     ]
 
 
@@ -237,6 +308,7 @@ class CardOptions:
     model_id: str
     disjoint: str
     adapter: bool = False
+    single_turn: bool = False
 
 
 def build_card(
@@ -249,12 +321,10 @@ def build_card(
     """Return the card text."""
     machine_made, adapter = options.machine_made, options.adapter
     base, tuned = shared(base, tuned)
-    languages = [x for x in _languages(tuned) if x in {p["language"] for p in base}]
+    languages = _languages(tuned)
+    _same_questions(tuned, languages)
     differences = {d.language: d for d in compare(base, tuned)}
-    languages = [x for x in languages if x in differences]
-    ordered = [x for x in languages if x not in machine_made] + [
-        x for x in languages if x in machine_made
-    ]
+    ordered = order(languages, machine_made)
     human = [x for x in ordered if x not in machine_made]
     header = [
         "Language",
@@ -301,7 +371,7 @@ def build_card(
     machine = [x for x in ordered if x in machine_made]
     kind = "LoRA adapter" if adapter else "model"
     body = [
-        "# Multilingual text-to-SQL, tuned from " + MODEL_ID,
+        f"# {NAME}: multilingual text-to-SQL, tuned from {MODEL_ID}",
         "",
         (
             f"A {kind} for {MODEL_ID} that writes SQLite queries from a database"
@@ -344,16 +414,13 @@ def build_card(
     body += [
         "![Change by hardness level](hardness.png)",
         "",
+        *_provenance(languages, machine_made),
         *_training(training),
-        *_usage(options.model_id, adapter=adapter),
+        *_usage(options.model_id, adapter=adapter, single_turn=options.single_turn),
         *_limitations(languages, machine_made, options.disjoint),
     ]
     front = _front_matter(
-        languages,
-        {x: differences[x].second_accuracy for x in languages},
-        options.hf_dataset,
-        options.licence,
-        adapter=adapter,
+        languages, {x: differences[x].second_accuracy for x in languages}, options
     )
     return "\n".join([*front, *body])
 
@@ -375,33 +442,36 @@ def main(argv: list[str] | None = None) -> None:
         help="comma-separated languages whose questions were machine translated",
     )
     _ = parser.add_argument("--adapter", action="store_true")
+    _ = parser.add_argument(
+        "--single-turn",
+        action="store_true",
+        help="the scored runs put the system text in the user turn",
+    )
     args = parser.parse_args(argv)
     training = json.loads(args.training.read_text(encoding="utf-8"))
-    card = build_card(
+    base, tuned, labels = (
         load(args.base),
         load(args.tuned),
         load_hardness(args.dev_json),
+    )
+    card = build_card(
+        base,
+        tuned,
+        labels,
         training,
         CardOptions(
             args.machine_made,
             args.hf_dataset,
             args.license,
             args.model_id,
-            _disjoint(args.dev_json, training),
+            _disjoint(args.dev_json, training, args.training.parent),
             adapter=args.adapter,
+            single_turn=args.single_turn,
         ),
     )
-    args.out.mkdir(parents=True, exist_ok=True)
-    charts.main([
-        str(args.base),
-        str(args.tuned),
-        "--dev-json",
-        str(args.dev_json),
-        "--out",
-        str(args.out),
-        "--machine-made",
-        ",".join(args.machine_made),
-    ])
+    from sqlpilot.charts import write_charts  # ruff: ignore[import-outside-top-level] - matplotlib is an optional group
+
+    write_charts(base, tuned, labels, args.machine_made, args.out)
     _ = (args.out / "README.md").write_text(card, encoding="utf-8", newline="\n")
 
 
