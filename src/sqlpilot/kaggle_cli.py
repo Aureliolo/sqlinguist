@@ -25,6 +25,7 @@ SLUG_PATTERN = re.compile(r"(?=.{5,50}$)[a-z0-9]+(-[a-z0-9]+)*")
 SCRIPT = "pilot.py"
 # The console script from the same environment, so the right kaggle always runs.
 KAGGLE = str(Path(sys.executable).parent / "kaggle")
+HINT = "Set MSYS_NO_PATHCONV=1 when running from Git Bash."
 MAIN_CALL = "    main()\n"
 IMPORT_LINE = "from sqlpilot.execacc import execution_match\n"
 
@@ -126,6 +127,21 @@ def pilot_args(args: argparse.Namespace) -> list[str]:
     return given + [x for value in extra for x in ("--extra", value)] + flags
 
 
+def kernel_path_errors(args: argparse.Namespace) -> list[str]:
+    """Git Bash rewrites /kaggle/... into a Windows path before argparse sees it."""
+    extra = cast("list[str]", args.extra)
+    given = [
+        ("--model", args.model),
+        ("--resume", args.resume),
+        *(("--extra", value.partition("=")[2]) for value in extra),
+    ]
+    return [
+        f"{flag} path {value!r} is not an absolute path under /kaggle/. " + HINT
+        for flag, value in given
+        if value is not None and not value.startswith("/kaggle/")
+    ]
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -152,6 +168,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "push" and args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
+    if args.command == "push" and (errors := kernel_path_errors(args)):
+        parser.error("; ".join(errors))
     if args.command == "push":
         with tempfile.TemporaryDirectory() as staging:
             stage(Path(staging), args.user, args.dataset, pilot_args(args), args.slug)

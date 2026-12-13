@@ -71,6 +71,59 @@ def test_pilot_arguments_are_written_into_the_script_and_datasets_attached(
     assert metadata["enable_internet"] is True
 
 
+def _push(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> tuple[list[Path], list[list[str]]]:
+    staged: list[Path] = []
+    ran: list[list[str]] = []
+
+    def fake_stage(directory: Path, *_args: object) -> None:
+        staged.append(directory)
+
+    def fake_run(command: list[str], **_kwargs: object) -> None:
+        ran.append(command)
+
+    monkeypatch.setattr("sqlpilot.kaggle_cli.stage", fake_stage)
+    monkeypatch.setattr("sqlpilot.kaggle_cli.subprocess.run", fake_run)
+    main(["push", "--user", "someone", *argv])
+    return staged, ran
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--extra", "it=C:/Program Files/Git/kaggle/input/x/dev_it.json"],
+        ["--model", "C:/Program Files/Git/kaggle/input/sqlinguist-lora"],
+        ["--resume", "C:/Program Files/Git/kaggle/working/p.json"],
+    ],
+)
+def test_push_refuses_a_path_git_bash_rewrote(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    staged: list[Path] = []
+    ran: list[list[str]] = []
+    with pytest.raises(SystemExit) as raised:
+        staged, ran = _push(monkeypatch, argv)
+    assert raised.value.code == 2
+    assert "MSYS_NO_PATHCONV=1" in capsys.readouterr().err
+    assert staged == []
+    assert ran == []
+
+
+def test_push_stages_kaggle_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    staged, ran = _push(
+        monkeypatch,
+        [
+            "--model",
+            "/kaggle/input/sqlinguist-lora",
+            "--extra",
+            "it=/kaggle/input/x/dev_it.json",
+        ],
+    )
+    assert len(staged) == 1
+    assert len(ran) == 1
+
+
 def test_push_options_become_pilot_arguments() -> None:
     parsed = argparse.Namespace(
         model="/m",
