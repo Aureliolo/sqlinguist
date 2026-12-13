@@ -214,11 +214,16 @@ class HardnessRow:
 
 
 def by_hardness(
-    first: list[Prediction], second: list[Prediction], labels: Sequence[str]
+    first: list[Prediction],
+    second: list[Prediction],
+    labels: Sequence[str],
+    *,
+    pooled: bool = False,
 ) -> list[HardnessRow]:
     """Per language and level, both accuracies on the questions both files answered.
 
-    A question id is its index in the dev file that labels came from.
+    A question id is its index in the dev file that labels came from. With pooled,
+    one group of rows over every language, named "all".
     """
     right = [
         {(p["language"], p["id"]): p["correct"] for p in predictions}
@@ -229,12 +234,15 @@ def by_hardness(
         msg = f"question id {out_of_range[0]} has no label among {len(labels)}"
         raise ValueError(msg)
     rows: list[HardnessRow] = []
-    for language in dict.fromkeys(p["language"] for p in first):
+    names = ["all"] if pooled else list(dict.fromkeys(p["language"] for p in first))
+    for language in names:
         for level in LEVELS:
             keys = [
                 key
                 for key in right[0]
-                if key[0] == language and key in right[1] and labels[key[1]] == level
+                if (pooled or key[0] == language)
+                and key in right[1]
+                and labels[key[1]] == level
             ]
             if keys:
                 rows.append(

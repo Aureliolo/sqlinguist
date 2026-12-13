@@ -229,6 +229,18 @@ def test_by_hardness_carries_a_paired_interval_of_the_difference() -> None:
     assert noisy.interval[0] < 0.5 < noisy.interval[1]
 
 
+def test_pooled_hardness_counts_every_language_once_per_level() -> None:
+    labels = ["easy", "hard"]
+    base = [record(i, x, correct=False) for x in ("en", "de") for i in range(2)]
+    tuned = [record(i, x, correct=x == "en") for x in ("en", "de") for i in range(2)]
+    rows = by_hardness(base, tuned, labels, pooled=True)
+    assert [(r.language, r.hardness, r.questions) for r in rows] == [
+        ("all", "easy", 2),
+        ("all", "hard", 2),
+    ]
+    assert (rows[0].first_accuracy, rows[0].second_accuracy) == (0.0, 0.5)
+
+
 def test_paired_interval_is_narrow_when_the_two_runs_move_together() -> None:
     a = [i % 2 == 0 for i in range(200)]
     b = [x or i % 20 == 1 for i, x in enumerate(a)]

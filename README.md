@@ -105,7 +105,7 @@ uv run sqlpilot-card out/predictions-base.jsonl out/predictions-tuned.jsonl --de
 - `--by-hardness` adds base and tuned accuracy per language and Spider hardness level (easy, medium, hard, extra). `dev_en.json` is MultiSpider's English dev file, `dataset/multispider/with_english_value/dev_en.json` in the `dreamerdeo/multispider` dataset on Hugging Face.
 - `pilot-charts` writes `accuracy.png` and `hardness.png`. It needs the `charts` dependency group, which is synced by default. Languages in `--machine-made` (default `it,hi`) are hatched and labelled machine-translated.
 - `pilot-demo` writes one static `index.html` with an overview and one view per language. Each language shows up to 8 questions the tuned model gets right and the base model wrong, and 2 that both get wrong. A language the web source lacks (it, hi) needs `--extra LANG=PATH`.
-- `sqlpilot-card` writes the Hugging Face model card with its two charts. Its `--training` file is a JSON dict with a `train_file` key (a JSONL of rows with `db_id`, relative to the JSON's folder), and the card is refused when the training rows share a database with dev.
+- `sqlpilot-card` writes the Hugging Face model card with its two charts. Its `--training` file is a JSON dict with a `train_file` key (a JSONL of rows with `db_id` and `language`, relative to the JSON's folder), and the card is refused when the training rows share a database with dev. Optional keys such as `source`, `selection` and `requirements` add their line to the card. `--other LABEL=PATH` (repeatable) adds a comparison table for another model's predictions. `--code-url`, `--demo-url`, `--notebook-url`, `--adapter-subfolder` and `--dataset-card` add links, the adapter snippet and the data licence.
 
 ## How scoring works
 
