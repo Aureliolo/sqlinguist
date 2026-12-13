@@ -24,7 +24,7 @@ from sqlpilot.release import NAMES
 from sqlpilot.summary import compare, load, shared
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from sqlpilot.execacc import Token
     from sqlpilot.summary import Difference, Prediction
@@ -345,6 +345,18 @@ def _example(
     )
 
 
+def _any(_: Prediction) -> bool:
+    return True
+
+
+def _same(p: Prediction) -> bool:
+    return shape(p["gold"]) == shape(p["prediction"])
+
+
+def _close(p: Prediction) -> bool:
+    return shape(p["gold"])[0] == shape(p["prediction"])[0]
+
+
 def _view(
     language: str,
     base: dict[int, Prediction],
@@ -368,9 +380,6 @@ def _view(
     def clean(i: int) -> bool:
         return not any(GLITCH.search(p[i]["prediction"]) for p in (base, tuned))
 
-    def same(i: int) -> bool:
-        return shape(tuned[i]["gold"]) == shape(tuned[i]["prediction"])
-
     def card(i: int, tag: str) -> str:
         return _example(
             text(i),
@@ -380,10 +389,16 @@ def _view(
             [*([tag] if tag else []), *(["English text"] * (i >= len(questions)))],
         )
 
-    def pick(ids: list[int], count: int, tag: str, *, prefer_same: bool = False) -> str:
+    def pick(
+        ids: list[int],
+        count: int,
+        tag: str,
+        *,
+        prefer: Callable[[Prediction], bool] = _any,
+    ) -> str:
         def rank(i: int) -> tuple[bool, bool, int, int]:
             return (
-                prefer_same and not same(i),
+                not prefer(tuned[i]),
                 slip(text(i), language),
                 len(text(i)),
                 i,
@@ -401,9 +416,9 @@ def _view(
     broken = found(base_right=True, tuned_right=False)
     both = found(base_right=False, tuned_right=False)
     cards = "".join([
-        pick(fixed, WINS, "", prefer_same=True),
+        pick(fixed, WINS, "", prefer=_same),
         pick(broken, REGRESSIONS, "tuned broke it"),
-        pick(both, FAILURES, "both wrong"),
+        pick(both, FAILURES, "both wrong", prefer=_close),
     ])
     counts = (
         f"Of {len(ids)} questions, tuning fixed {len(fixed)} (tuned right, base wrong)"

@@ -467,6 +467,18 @@ def test_each_language_view_counts_fixed_broken_and_both_wrong() -> None:
     assert "broke 1 (base right, tuned wrong). Both wrong: 2." in en
 
 
+def test_failures_prefer_a_tuned_query_on_the_same_tables_as_gold() -> None:
+    golds = ["SELECT a FROM t", "SELECT a FROM t", "SELECT a FROM t"]
+    sqls = ["SELECT a FROM u", "SELECT b FROM u", "SELECT b FROM t"]
+    rows = [
+        sql_row(i, "en", ok=False, sql=s, gold=g)
+        for i, (g, s) in enumerate(zip(golds, sqls, strict=True))
+    ]
+    page = build(rows, list(rows), ["aa", "bb", "cccc"], {}, Options())
+    first = unmarked(view(page, "en")).split('class="ex fail"', 1)[1]
+    assert "SELECT b FROM t" in first.split('class="ex fail"')[0]
+
+
 def test_the_tag_sits_on_its_own_line_above_the_question() -> None:
     page = build(*fixtures(), QUESTIONS, {}, Options())
     assert '<div class="ex fail"><span class="tag">both wrong</span>' in page
