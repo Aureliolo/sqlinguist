@@ -7,7 +7,7 @@ db_id. It differs in the extraction, which keeps the first statement, and in bat
 FP16 decoding.
 
 Usage: python pilot.py [--batch-size N] [--output DIR] [--model DIR] [--languages en,de]
-       [--extra LANG=FILE] [--resume FILE]
+       [--extra LANG=FILE] [--resume FILE] [--single-turn]
 It scores one model: the base model, a PEFT LoRA adapter directory or a full model
 directory. It appends to DIR/predictions-NAME.jsonl after every batch and resumes from
 that file, or from --resume, which must carry the same name.

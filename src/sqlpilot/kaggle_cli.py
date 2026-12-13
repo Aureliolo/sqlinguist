@@ -1,7 +1,7 @@
 """Push the pilot as a Kaggle kernel on a T4 with internet, and pull its output.
 
 Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH] [--languages en,de]
-                         [--extra LANG=PATH] [--resume PATH]
+                         [--extra LANG=PATH] [--resume PATH] [--single-turn]
        pilot-kaggle pull --user NAME --out DIR
 Needs KAGGLE_API_TOKEN in the environment.
 """
@@ -107,7 +107,8 @@ def pilot_args(args: argparse.Namespace) -> list[str]:
         x for key, value in options.items() if value is not None for x in (key, value)
     ]
     extra = cast("list[str]", args.extra)
-    return given + [x for value in extra for x in ("--extra", value)]
+    flags = ["--single-turn"] if args.single_turn else []
+    return given + [x for value in extra for x in ("--extra", value)] + flags
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -120,6 +121,11 @@ def main(argv: list[str] | None = None) -> None:
     _ = push.add_argument("--languages")
     _ = push.add_argument("--extra", action="append", default=[], help="LANG=PATH")
     _ = push.add_argument("--resume", help="kernel path of a partial predictions file")
+    _ = push.add_argument(
+        "--single-turn",
+        action="store_true",
+        help="system text in the user turn, for a train-raw.jsonl model",
+    )
     pull = commands.add_parser("pull")
     _ = pull.add_argument("--user", required=True)
     _ = pull.add_argument("--out", type=Path, required=True)

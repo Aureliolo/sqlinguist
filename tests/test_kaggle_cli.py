@@ -73,11 +73,17 @@ def test_pilot_arguments_are_written_into_the_script_and_datasets_attached(
 
 def test_push_options_become_pilot_arguments() -> None:
     parsed = argparse.Namespace(
-        model="/m", languages="en,it", resume="/r", extra=["it=/x", "hi=/y"]
+        model="/m",
+        languages="en,it",
+        resume="/r",
+        extra=["it=/x", "hi=/y"],
+        single_turn=True,
     )
     assert pilot_args(parsed) == [
         "--model", "/m", "--languages", "en,it", "--resume", "/r",
-        "--extra", "it=/x", "--extra", "hi=/y",
+        "--extra", "it=/x", "--extra", "hi=/y", "--single-turn",
     ]  # fmt: skip
-    empty = argparse.Namespace(model=None, languages=None, resume=None, extra=[])
+    empty = argparse.Namespace(
+        model=None, languages=None, resume=None, extra=[], single_turn=False
+    )
     assert pilot_args(empty) == []

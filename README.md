@@ -50,6 +50,8 @@ One run scores one model. Give a fine-tuned model as a Kaggle dataset. A folder 
 uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOU/tuned --model /kaggle/input/tuned/adapter
 ```
 
+Add `--single-turn` for a model trained on `train-raw.jsonl`, so the eval sends the system text inside the user turn as in training.
+
 `--languages en,de` sets the language list. `--extra it=/kaggle/input/ours/dev_it.json` adds a language from a dataset file in the Spider dev shape, and can be repeated. A Kaggle session stops after 12 hours. To continue a cut-off run, attach the partial file as a dataset and add `--resume /kaggle/input/partial/predictions-NAME.jsonl`. It must carry the same name, and finished questions are not repeated.
 
 Pull the output once the run has finished:
