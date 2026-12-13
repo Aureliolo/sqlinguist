@@ -87,7 +87,7 @@ uv run pilot-charts out/predictions-base.jsonl out/predictions-tuned.jsonl --dev
 
 ## Demo page
 
-One command writes `index.html`, a single static page with an overview and one view per language. Each language shows up to 8 questions the tuned model gets right and the base model wrong (shortest question first, ties by id) and 2 that both get wrong. Questions are the English ones from `DEV_JSON`.
+One command writes `index.html`, a single static page with an overview and one view per language. Each language shows up to 8 questions the tuned model gets right and the base model wrong (shortest question first, ties by id) and 2 that both get wrong. Each view shows its own language's questions, found as `pilot-kaggle` finds them: under `--data` (default as in the pilot, downloaded if missing) or from `--extra LANG=PATH`, for example `--extra it=dev_it.json`. A question id missing there shows the English text from `DEV_JSON`, marked "English text".
 
 ```
 uv run pilot-demo out/predictions-base.jsonl out/predictions-tuned.jsonl --dev-json dev_en.json --out demo

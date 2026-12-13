@@ -1,20 +1,24 @@
 """Write one static HTML page showing where the tuned model beats the base model.
 
 Usage: pilot-demo BASE_JSONL TUNED_JSONL --dev-json DEV_EN --out DIR
-       [--machine-made it,hi]
-Writes DIR/index.html. Questions are the English ones from DEV_EN, matched by id.
+       [--data DIR] [--extra LANG=PATH] [--machine-made it,hi]
+Writes DIR/index.html. Each view shows its language's questions, read like pilot.py
+reads them (under --data, or from --extra LANG=PATH), matched by id. An id missing
+there shows the English text, marked.
 """
 
 import argparse
 import json
+import tempfile
 from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from sqlpilot.pilot import dev_file
 from sqlpilot.summary import compare, load, shared
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from sqlpilot.summary import Prediction
 
@@ -53,8 +57,11 @@ def _line(label: str, value: str) -> str:
     return f'<div title="{_text(value)}"><b>{label}</b>{_text(value)}</div>'
 
 
-def _example(question: str, gold: str, base: str, tuned: str, *, fail: bool) -> str:
-    tag = '<span class="tag">both wrong</span> ' if fail else ""
+def _example(
+    question: str, gold: str, base: str, tuned: str, tags: Sequence[str]
+) -> str:
+    fail = "both wrong" in tags
+    tag = "".join(f'<span class="tag">{t}</span> ' for t in tags)
     return (
         f'<div class="ex{" fail" if fail else ""}">'
         f'<div title="{_text(question)}">{tag}<b>question</b>{_text(question)}</div>'
@@ -67,8 +74,12 @@ def _view(
     base: dict[int, Prediction],
     tuned: dict[int, Prediction],
     questions: Sequence[str],
+    english: Sequence[str],
 ) -> str:
     ids = sorted(i for i in base if i in tuned)
+
+    def text(i: int) -> str:
+        return questions[i] if i < len(questions) else english[i]
 
     def pick(*, tuned_right: bool, count: int) -> list[int]:
         found = [
@@ -76,15 +87,18 @@ def _view(
             for i in ids
             if not base[i]["correct"] and tuned[i]["correct"] == tuned_right
         ]
-        return sorted(found, key=lambda i: (len(questions[i]), i))[:count]
+        return sorted(found, key=lambda i: (len(text(i)), i))[:count]
 
     def card(i: int, *, fail: bool) -> str:
         return _example(
-            questions[i],
+            text(i),
             tuned[i]["gold"],
             base[i]["prediction"],
             tuned[i]["prediction"],
-            fail=fail,
+            [
+                *(["both wrong"] if fail else []),
+                *(["English text"] * (i >= len(questions))),
+            ],
         )
 
     cards = [card(i, fail=False) for i in pick(tuned_right=True, count=WINS)]
@@ -96,16 +110,20 @@ def _view(
 def build(
     base: list[Prediction],
     tuned: list[Prediction],
-    questions: Sequence[str],
+    english: Sequence[str],
+    translated: Mapping[str, Sequence[str]],
     machine_made: Sequence[str],
 ) -> str:
-    """Return the page, with an overview and one view per language."""
+    """Return the page, with an overview and one view per language.
+
+    translated maps a language to its questions by id, else english is used.
+    """
     differences = compare(base, tuned)
     out_of_range = sorted({
-        p["id"] for p in shared(base, tuned)[0] if not 0 <= p["id"] < len(questions)
+        p["id"] for p in shared(base, tuned)[0] if not 0 <= p["id"] < len(english)
     })
     if out_of_range:
-        msg = f"question id {out_of_range[0]} has no question among {len(questions)}"
+        msg = f"question id {out_of_range[0]} has no question among {len(english)}"
         raise ValueError(msg)
     base_by, tuned_by = (
         {
@@ -142,7 +160,13 @@ def build(
     views.extend(
         "".join([
             f'<section class="view" id="v{n}">',
-            _view(d.language, base_by[d.language], tuned_by[d.language], questions),
+            _view(
+                d.language,
+                base_by[d.language],
+                tuned_by[d.language],
+                translated.get(d.language, english),
+                english,
+            ),
             "</section>",
         ])
         for n, d in enumerate(differences, start=1)
@@ -152,6 +176,11 @@ def build(
         f"<title>Base against tuned</title><style>{STYLE}{rules}</style></head><body>",
         f"{radios}<nav>{tabs}</nav>{''.join(views)}</body></html>\n",
     ])
+
+
+def _questions(path: Path) -> list[str]:
+    items = json.loads(path.read_text(encoding="utf-8"))
+    return [str(item["question"]) for item in items]
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -166,10 +195,24 @@ def main(argv: list[str] | None = None) -> None:
         default=("it", "hi"),
         help="comma-separated languages whose questions were machine translated",
     )
+    _ = parser.add_argument(
+        "--data", type=Path, default=Path(tempfile.gettempdir()) / "multispider"
+    )
+    _ = parser.add_argument(
+        "--extra", action="append", default=[], metavar="LANG=PATH", help="a dev file"
+    )
     args = parser.parse_args(argv)
-    items = json.loads(args.dev_json.read_text(encoding="utf-8"))
-    questions = [str(item["question"]) for item in items]
-    page = build(load(args.base), load(args.tuned), questions, args.machine_made)
+    if any("=" not in x for x in args.extra):
+        parser.error("--extra needs LANG=PATH")
+    local = {k: Path(v) for k, _, v in (x.partition("=") for x in args.extra)}
+    base, tuned = load(args.base), load(args.tuned)
+    english = _questions(args.dev_json)
+    translated = {
+        language: _questions(dev_file(language, args.data, local))
+        for language in dict.fromkeys(p["language"] for p in base)
+        if language != "en"
+    }
+    page = build(base, tuned, english, translated, args.machine_made)
     args.out.mkdir(parents=True, exist_ok=True)
     _ = (args.out / "index.html").write_text(page, encoding="utf-8")
 

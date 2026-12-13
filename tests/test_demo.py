@@ -50,7 +50,7 @@ def view(page: str, n: int) -> str:
 
 
 def test_overview_and_one_view_per_language_with_machine_made_marked() -> None:
-    page = build(*fixtures(), QUESTIONS, ("it",))
+    page = build(*fixtures(), QUESTIONS, {}, ("it",))
     assert len(re.findall(r'<section class="view"', page)) == 3
     assert page.count('type="radio"') == 3
     assert "#r2:checked ~ #v2 { display: block; }" in page
@@ -60,7 +60,7 @@ def test_overview_and_one_view_per_language_with_machine_made_marked() -> None:
 
 
 def test_examples_are_the_eight_shortest_wins_and_two_shortest_failures() -> None:
-    en = view(build(*fixtures(), QUESTIONS, ()), 1)
+    en = view(build(*fixtures(), QUESTIONS, {}, ()), 1)
     assert en.count('class="ex"') == 8
     assert en.count('class="ex fail"') == 2
     wins, failures = (
@@ -80,7 +80,7 @@ def test_examples_are_the_eight_shortest_wins_and_two_shortest_failures() -> Non
 
 
 def test_long_text_is_clipped_with_the_full_text_in_a_title() -> None:
-    page = build(*fixtures(), QUESTIONS, ())
+    page = build(*fixtures(), QUESTIONS, {}, ())
     assert 'title="tuned sql 0"' in page
     assert "text-overflow: ellipsis" in page
     assert "overflow: hidden" in page
@@ -89,7 +89,7 @@ def test_long_text_is_clipped_with_the_full_text_in_a_title() -> None:
 def test_text_from_the_data_is_escaped() -> None:
     base, tuned = fixtures()
     tuned[0]["prediction"] = 'x" onmouseover="<b>'
-    page = build(base, tuned, QUESTIONS, ())
+    page = build(base, tuned, QUESTIONS, {}, ())
     assert "<script>" not in page
     assert "&lt;script&gt;" in page
     assert "<b>" not in page.replace("<b>question", "").replace("<b>gold", "").replace(
@@ -99,7 +99,7 @@ def test_text_from_the_data_is_escaped() -> None:
 
 def test_a_question_id_without_a_question_is_an_error() -> None:
     with pytest.raises(ValueError, match="no question"):
-        _ = build(*fixtures(), QUESTIONS[:5], ())
+        _ = build(*fixtures(), QUESTIONS[:5], {}, ())
 
 
 def test_main_writes_a_page(tmp_path: Path) -> None:
@@ -112,6 +112,10 @@ def test_main_writes_a_page(tmp_path: Path) -> None:
     _ = dev.write_text(
         json.dumps([{"question": q} for q in QUESTIONS]), encoding="utf-8"
     )
+    italian = tmp_path / "dev_it.json"
+    _ = italian.write_text(
+        json.dumps([{"question": f"domanda {i}"} for i in range(14)]), encoding="utf-8"
+    )
     main([
         str(tmp_path / "base.jsonl"),
         str(tmp_path / "tuned.jsonl"),
@@ -119,9 +123,28 @@ def test_main_writes_a_page(tmp_path: Path) -> None:
         str(dev),
         "--out",
         str(tmp_path / "out"),
+        "--extra",
+        f"it={italian}",
         "--machine-made",
         "it",
     ])
     page = (tmp_path / "out" / "index.html").read_text(encoding="utf-8")
     assert "it (machine-translated)" in page
     assert "http" not in page
+    assert "domanda 0" in view(page, 2)
+    assert "question" not in view(page, 2).replace("<b>question</b>", "")
+
+
+def test_a_language_view_shows_that_language_and_marks_an_english_fallback() -> None:
+    base = preds("en", [False] * 3, "base") + preds("de", [False] * 3, "base")
+    tuned = preds("en", [True] * 3, "tuned") + preds("de", [True] * 3, "tuned")
+    english = ["how many", "list names", "show ages"]
+    german = ["wie viele", "Namen auflisten"]
+    page = build(base, tuned, english, {"de": german}, ())
+    de = view(page, 2)
+    assert "wie viele" in de
+    assert "Namen auflisten" in de
+    assert "how many" not in de
+    assert "show ages" in de
+    assert de.count("English text") == 1
+    assert "wie viele" not in view(page, 1)
