@@ -289,9 +289,6 @@ def main(argv: list[str] | None = None) -> None:
         for language in dict.fromkeys(p["language"] for p in base)
         if language != "en"
     ]
-    odd = [x for x in languages if not CODE.fullmatch(x)]
-    if odd:
-        parser.error(f"language {odd[0]!r} is not a plain code like de or zh-TW")
     unknown = [x for x in languages if x not in local and x not in LANGUAGES]
     if unknown:
         parser.error(f"no dev file for {','.join(unknown)}: add --extra LANG=PATH")
@@ -299,7 +296,10 @@ def main(argv: list[str] | None = None) -> None:
         language: _questions(dev_file(language, args.data, local))
         for language in languages
     }
-    page = build(base, tuned, english, translated, args.machine_made)
+    try:
+        page = build(base, tuned, english, translated, args.machine_made)
+    except ValueError as error:
+        parser.error(str(error))
     args.out.mkdir(parents=True, exist_ok=True)
     _ = (args.out / "index.html").write_text(page, encoding="utf-8")
 

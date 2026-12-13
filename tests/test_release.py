@@ -101,6 +101,7 @@ def test_the_card_has_front_matter_and_counts_from_the_files(tmp_path: Path) -> 
     assert "| Italian (it) | 2 | 1 |" in card
     assert "| German (de) | 1 | 0 |" in card
     assert "machine-translated" in card
+    assert "It is not checked by people." in card
     assert "not included" in card
     assert "@inproceedings{yu-etal-2018-spider" in card
 

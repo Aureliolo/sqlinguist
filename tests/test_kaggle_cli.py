@@ -100,6 +100,7 @@ def _push(
 def test_push_refuses_a_path_git_bash_rewrote(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
+    monkeypatch.setenv("MSYSTEM", "MINGW64")
     staged: list[Path] = []
     ran: list[list[str]] = []
     with pytest.raises(SystemExit) as raised:
@@ -126,11 +127,23 @@ def test_push_hints_at_git_bash_only_for_a_rewritten_path(
     *,
     hinted: bool,
 ) -> None:
+    monkeypatch.setenv("MSYSTEM", "MINGW64")
     with pytest.raises(SystemExit):
         _push(monkeypatch, argv, [], [])
     err = capsys.readouterr().err
     assert message in err
     assert ("MSYS_NO_PATHCONV=1" in err) is hinted
+
+
+def test_push_gives_no_hint_for_a_local_kaggle_folder_outside_git_bash(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("MSYSTEM", raising=False)
+    with pytest.raises(SystemExit):
+        _push(monkeypatch, ["--model", "D:\\work\\kaggle\\lora"], [], [])
+    err = capsys.readouterr().err
+    assert "not an absolute path" in err
+    assert "MSYS_NO_PATHCONV=1" not in err
 
 
 def test_push_stages_kaggle_paths(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -171,7 +171,9 @@ def test_the_page_says_machine_translated_not_machine_made() -> None:
     assert "machine-made" not in page
 
 
-def test_an_odd_language_code_is_a_usage_error_not_a_traceback(tmp_path: Path) -> None:
+def test_an_odd_language_code_is_a_usage_error_not_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     rows = preds("en", [True] * 3, "base") + preds("EN", [True] * 3, "base")
     for name in ("base", "tuned"):
         _ = (tmp_path / f"{name}.jsonl").write_text(
@@ -193,6 +195,7 @@ def test_an_odd_language_code_is_a_usage_error_not_a_traceback(tmp_path: Path) -
             f"EN={dev}",
         ])
     assert caught.value.code == 2
+    assert "plain code" in capsys.readouterr().err
 
 
 def test_a_language_without_a_dev_source_is_a_clear_error(tmp_path: Path) -> None:

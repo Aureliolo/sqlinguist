@@ -57,7 +57,7 @@ METHOD = (
 )
 DEV_NOTE = (
     "The `dev_{language}` config holds the Spider dev questions machine-translated"
-    " into {name}. It is machine-translated and not checked by people. No public"
+    " into {name}. It is not checked by people. No public"
     " Spider-style set exists for this language."
 )
 _TITLE = (

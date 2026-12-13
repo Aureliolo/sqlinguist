@@ -9,6 +9,7 @@ Needs KAGGLE_API_TOKEN in the environment.
 
 import argparse
 import json
+import os
 import re
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs the fixed kaggle command
 import sys
@@ -139,7 +140,7 @@ def kernel_path_errors(args: argparse.Namespace) -> list[str]:
     ]
     return errors + [
         f"{flag} path {value!r} is not an absolute path under /kaggle/."
-        + (" " + HINT if REWRITTEN.match(value) else "")
+        + (" " + HINT if "MSYSTEM" in os.environ and REWRITTEN.match(value) else "")
         for flag, value in given
         if value is not None and not value.startswith("/kaggle/")
     ]
