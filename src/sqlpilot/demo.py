@@ -8,14 +8,13 @@ there shows the English text, marked.
 """
 
 import argparse
-import json
 import re
 import tempfile
 from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlpilot.pilot import LANGUAGES, dev_file
+from sqlpilot.pilot import LANGUAGES, dev_file, read_dev
 from sqlpilot.release import NAMES
 from sqlpilot.summary import compare, load, shared
 
@@ -256,7 +255,7 @@ def build(
 
 
 def _questions(path: Path) -> list[str]:
-    items = json.loads(path.read_text(encoding="utf-8"))
+    items = read_dev(path)
     return [str(item["question"]) for item in items]
 
 

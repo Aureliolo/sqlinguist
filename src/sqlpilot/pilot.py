@@ -98,6 +98,14 @@ def dev_file(language: str, root: Path, local: Mapping[str, Path]) -> Path:
     return fetch(f"multispider/with_english_value/dev_{language}.json", root)
 
 
+def read_dev(path: Path) -> list[dict[str, Any]]:
+    """Read a dev file: a Spider dev JSON list, or the released JSON Lines."""
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".jsonl":
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
+    return json.loads(text)
+
+
 def load_questions(
     root: Path,
     languages: tuple[str, ...] = LANGUAGES,
@@ -111,9 +119,7 @@ def load_questions(
     each index, so a file that differs raises ValueError.
     """
     files = {
-        language: json.loads(
-            dev_file(language, root, local or {}).read_text(encoding="utf-8")
-        )
+        language: read_dev(dev_file(language, root, local or {}))
         for language in languages
     }
     first = files[languages[0]]

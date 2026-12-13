@@ -467,6 +467,22 @@ def test_portuguese_and_local_languages_are_read_beside_multispider_ones(
     assert [q.language for q in loaded] == ["en", "es", "pt", "it"]
 
 
+def test_a_released_jsonl_dev_file_is_read_as_an_extra_language(
+    tmp_path: Path, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    english = tmp_path / "multispider/with_english_value/dev_en.json"
+    write_file(english, [("d", "SELECT 1")])
+    local = tmp_path / "dev_it.jsonl"
+    row = {"id": 0, "db_id": "d", "query": "SELECT 1", "question": "domanda"}
+    _ = local.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    target = tmp_path / "spider/database/d/d.sqlite"
+    target.parent.mkdir(parents=True)
+    _ = target.write_bytes(db.read_bytes())
+    monkeypatch.setattr("sqlpilot.pilot.urllib.request.urlopen", pytest.fail)
+    loaded = load_questions(tmp_path, ("en", "it"), {"it": local})
+    assert [q.question for q in loaded if q.language == "it"] == ["domanda"]
+
+
 def test_the_portuguese_file_comes_from_its_own_dataset(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -61,7 +61,7 @@ uv run pilot-kaggle push --user YOUR_KAGGLE_USER
 Run a tuned model. Give it as a Kaggle dataset. A folder with `adapter_config.json` is a LoRA adapter on Qwen3.5-4B. Any other folder is a full model. Paths are the ones the kernel sees, under `/kaggle/input`, possibly as `/kaggle/input/datasets/OWNER/SLUG`. The run stops at once with a listing of `/kaggle/input` when a path is wrong.
 
 ```
-uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOU/tuned --model /kaggle/input/tuned/adapter --single-turn
+uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOU/tuned --model /kaggle/input/tuned/adapter --single-turn --extra it=/kaggle/input/ours/dev_it.jsonl --extra hi=/kaggle/input/ours/dev_hi.jsonl
 ```
 
 For a quick check, add `--limit N`. It scores a seeded sample of N question indices. The same indices are used in every language and every run, so base and tuned stay paired. Add `--public` to publish the kernel, for example a short public rerun that anyone can open:
@@ -73,7 +73,7 @@ uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOU/tuned --model /ka
 Other flags:
 
 - `--languages en,de` sets the language list. The default is en, de, fr, ja, zh, es, vi and pt. Every language must line up with English by index, or the run stops.
-- `--extra it=/kaggle/input/ours/dev_it.json` adds a language from a dataset file in the Spider dev shape, and can be repeated. Use it for it and hi.
+- `--extra it=/kaggle/input/ours/dev_it.json` adds a language from a dataset file in the Spider dev shape, and can be repeated. Use it for it and hi. A file ending in `.jsonl` is read as JSON Lines, so the released `data/dev_it.jsonl` and `data/dev_hi.jsonl` from the dataset work as they are. Upload them as a Kaggle dataset first.
 - `--slug SLUG` names the kernel.
 - A Kaggle session stops after 12 hours. To continue a cut-off run, attach the partial file as a dataset and add `--resume /kaggle/input/partial/predictions-NAME.jsonl`. It must carry the same name, and finished questions are not repeated.
 
@@ -90,8 +90,8 @@ uv run pilot-summary out/predictions-base.jsonl
 uv run pilot-summary --compare out/predictions-base.jsonl out/predictions-tuned.jsonl
 uv run pilot-summary --compare out/predictions-base.jsonl out/predictions-tuned.jsonl --by-hardness dev_en.json
 uv run pilot-charts out/predictions-base.jsonl out/predictions-tuned.jsonl --dev-json dev_en.json --out charts
-uv run pilot-demo out/predictions-base.jsonl out/predictions-tuned.jsonl --dev-json dev_en.json --out demo
-uv run sqlpilot-card out/predictions-base.jsonl out/predictions-tuned.jsonl --dev-json dev_en.json --training training.json --hf-dataset HF_DATASET_ID --license LICENSE_ID --model-id MODEL_ID --out card
+uv run pilot-demo out/predictions-base.jsonl out/predictions-tuned.jsonl --dev-json dev_en.json --extra it=dev_it.jsonl --extra hi=dev_hi.jsonl --out demo
+uv run sqlpilot-card out/predictions-base.jsonl out/predictions-tuned.jsonl --dev-json dev_en.json --training training.json --hf-dataset HF_DATASET_ID --license LICENSE_ID --model-id MODEL_ID --adapter --single-turn --out card
 ```
 
 - `pilot-summary` prints accuracy per language with a paired bootstrap 95% interval over question ids, the gap to English, and the median seconds per question. Seconds are the batch time divided by the batch size, including any failed attempts before a split. The last column counts questions scored wrong because they ran out of GPU memory even alone.
@@ -99,7 +99,7 @@ uv run sqlpilot-card out/predictions-base.jsonl out/predictions-tuned.jsonl --de
 - `--by-hardness` adds base and tuned accuracy per language and Spider hardness level (easy, medium, hard, extra). `dev_en.json` is MultiSpider's English dev file, `dataset/multispider/with_english_value/dev_en.json` in the `dreamerdeo/multispider` dataset on Hugging Face.
 - `pilot-charts` writes `accuracy.png` and `hardness.png`. It needs the `charts` dependency group, which is synced by default. Languages in `--machine-made` (default `it,hi`) are hatched and labelled machine-translated.
 - `pilot-demo` writes one static `index.html` with an overview and one view per language. Each language shows up to 8 questions the tuned model gets right and the base model wrong, and 2 that both get wrong. A language the web source lacks (it, hi) needs `--extra LANG=PATH`.
-- `sqlpilot-card` writes the Hugging Face model card with its two charts. Its `--training` file is a JSON dict, and the card is refused when the training rows share a database with dev.
+- `sqlpilot-card` writes the Hugging Face model card with its two charts. Its `--training` file is a JSON dict with a `train_file` key (a JSONL of rows with `db_id`, relative to the JSON's folder), and the card is refused when the training rows share a database with dev.
 
 ## How scoring works
 

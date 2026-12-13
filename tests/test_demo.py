@@ -161,6 +161,35 @@ def test_main_writes_a_page(tmp_path: Path) -> None:
     assert "question" not in view(page, "it").replace("<b>question</b>", "")
 
 
+def test_main_reads_a_released_jsonl_extra_file(tmp_path: Path) -> None:
+    base, tuned = fixtures()
+    for name, rows in (("base", base), ("tuned", tuned)):
+        _ = (tmp_path / f"{name}.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows), encoding="utf-8"
+        )
+    dev = tmp_path / "dev.json"
+    _ = dev.write_text(
+        json.dumps([{"question": q} for q in QUESTIONS]), encoding="utf-8"
+    )
+    italian = tmp_path / "dev_it.jsonl"
+    _ = italian.write_text(
+        "\n".join(json.dumps({"question": f"domanda {i}"}) for i in range(14)),
+        encoding="utf-8",
+    )
+    main([
+        str(tmp_path / "base.jsonl"),
+        str(tmp_path / "tuned.jsonl"),
+        "--dev-json",
+        str(dev),
+        "--out",
+        str(tmp_path / "out"),
+        "--extra",
+        f"it={italian}",
+    ])
+    page = (tmp_path / "out" / "index.html").read_text(encoding="utf-8")
+    assert "domanda 0" in view(page, "it")
+
+
 def test_the_narrow_layout_starts_before_the_overview_columns_are_cut() -> None:
     assert "@media (max-width: 760px)" in build(*fixtures(), QUESTIONS, {}, ())
 
