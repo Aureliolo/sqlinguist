@@ -135,6 +135,28 @@ def test_main_writes_a_page(tmp_path: Path) -> None:
     assert "question" not in view(page, 2).replace("<b>question</b>", "")
 
 
+def test_a_language_without_a_dev_source_is_a_clear_error(tmp_path: Path) -> None:
+    rows = preds("en", [True] * 3, "base") + preds("it", [True] * 3, "base")
+    for name in ("base", "tuned"):
+        _ = (tmp_path / f"{name}.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows), encoding="utf-8"
+        )
+    dev = tmp_path / "dev.json"
+    _ = dev.write_text(
+        json.dumps([{"question": q} for q in QUESTIONS]), encoding="utf-8"
+    )
+    with pytest.raises(SystemExit) as caught:
+        main([
+            str(tmp_path / "base.jsonl"),
+            str(tmp_path / "tuned.jsonl"),
+            "--dev-json",
+            str(dev),
+            "--out",
+            str(tmp_path / "out"),
+        ])
+    assert caught.value.code == 2
+
+
 def test_a_language_view_shows_that_language_and_marks_an_english_fallback() -> None:
     base = preds("en", [False] * 3, "base") + preds("de", [False] * 3, "base")
     tuned = preds("en", [True] * 3, "tuned") + preds("de", [True] * 3, "tuned")

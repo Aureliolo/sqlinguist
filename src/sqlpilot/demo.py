@@ -14,7 +14,7 @@ from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlpilot.pilot import dev_file
+from sqlpilot.pilot import LANGUAGES, dev_file
 from sqlpilot.summary import compare, load, shared
 
 if TYPE_CHECKING:
@@ -207,10 +207,17 @@ def main(argv: list[str] | None = None) -> None:
     local = {k: Path(v) for k, _, v in (x.partition("=") for x in args.extra)}
     base, tuned = load(args.base), load(args.tuned)
     english = _questions(args.dev_json)
-    translated = {
-        language: _questions(dev_file(language, args.data, local))
+    languages = [
+        language
         for language in dict.fromkeys(p["language"] for p in base)
         if language != "en"
+    ]
+    unknown = [x for x in languages if x not in local and x not in LANGUAGES]
+    if unknown:
+        parser.error(f"no dev file for {','.join(unknown)}: add --extra LANG=PATH")
+    translated = {
+        language: _questions(dev_file(language, args.data, local))
+        for language in languages
     }
     page = build(base, tuned, english, translated, args.machine_made)
     args.out.mkdir(parents=True, exist_ok=True)
