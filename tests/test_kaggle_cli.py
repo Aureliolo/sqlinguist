@@ -78,7 +78,7 @@ def _push(
     ran: list[list[str]],
 ) -> None:
 
-    def fake_stage(directory: Path, *_args: object) -> None:
+    def fake_stage(directory: Path, *_args: object, **_kwargs: object) -> None:
         staged.append(directory)
 
     def fake_run(command: list[str], **_kwargs: object) -> None:
@@ -211,6 +211,36 @@ def test_push_refuses_a_limit_below_one_before_pushing(
 def test_limit_is_forwarded_to_the_kernel(tmp_path: Path) -> None:
     stage(tmp_path, "someone", [], ["--limit", "50"])
     assert "    main(['--limit', '50'])" in (tmp_path / "pilot.py").read_text("utf-8")
+
+
+def test_kernel_is_private_unless_public_is_asked(tmp_path: Path) -> None:
+    private, public = tmp_path / "a", tmp_path / "b"
+    private.mkdir()
+    public.mkdir()
+    stage(private, "someone")
+    stage(public, "someone", public=True)
+    flags = [
+        json.loads((d / "kernel-metadata.json").read_text("utf-8"))["is_private"]
+        for d in (private, public)
+    ]
+    assert flags == [True, False]
+
+
+def test_push_public_flag_reaches_the_staged_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[bool] = []
+
+    def fake_run(command: list[str], *, check: bool) -> None:
+        assert check
+        path = Path(command[command.index("-p") + 1])
+        meta = json.loads((path / "kernel-metadata.json").read_text("utf-8"))
+        seen.append(meta["is_private"])
+
+    monkeypatch.setattr("sqlpilot.kaggle_cli.subprocess.run", fake_run)
+    main(["push", "--user", "someone"])
+    main(["push", "--user", "someone", "--public"])
+    assert seen == [True, False]
 
 
 def test_push_slug_names_the_kernel_id_and_title(

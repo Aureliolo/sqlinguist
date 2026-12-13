@@ -2,7 +2,7 @@
 
 Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH] [--languages en,de]
                          [--extra LANG=PATH] [--resume PATH] [--single-turn] [--limit N]
-                         [--slug SLUG]
+                         [--slug SLUG] [--public]
        pilot-kaggle pull --user NAME --out DIR [--slug SLUG]
 Needs KAGGLE_API_TOKEN in the environment.
 """
@@ -57,12 +57,14 @@ def build_script(pilot_args: Sequence[str] = ()) -> str:
     return preamble() + script.replace(MAIN_CALL, f"    main({list(pilot_args)!r})\n")
 
 
-def stage(
+def stage(  # ruff: ignore[too-many-parameters] - one metadata field per option
     directory: Path,
     user: str,
     datasets: Sequence[str] = (),
     pilot_args: Sequence[str] = (),
     slug: str = SLUG,
+    *,
+    public: bool = False,
 ) -> None:
     metadata = {
         "id": f"{user}/{slug}",
@@ -70,7 +72,7 @@ def stage(
         "code_file": SCRIPT,
         "language": "python",
         "kernel_type": "script",
-        "is_private": True,
+        "is_private": not public,
         "enable_gpu": True,
         "enable_internet": True,
         "dataset_sources": list(datasets),
@@ -165,6 +167,9 @@ def main(argv: list[str] | None = None) -> None:
         help="system text in the user turn, for a train-raw.jsonl model",
     )
     _ = push.add_argument("--slug", type=slug_arg, default=SLUG)
+    _ = push.add_argument(
+        "--public", action="store_true", help="make the kernel public (default private)"
+    )
     pull = commands.add_parser("pull")
     _ = pull.add_argument("--slug", type=slug_arg, default=SLUG)
     _ = pull.add_argument("--user", required=True)
@@ -176,7 +181,14 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("; ".join(errors))
     if args.command == "push":
         with tempfile.TemporaryDirectory() as staging:
-            stage(Path(staging), args.user, args.dataset, pilot_args(args), args.slug)
+            stage(
+                Path(staging),
+                args.user,
+                args.dataset,
+                pilot_args(args),
+                args.slug,
+                public=args.public,
+            )
             _ = subprocess.run(push_command(Path(staging)), check=True)  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
     else:
         _ = subprocess.run(pull_command(args.user, args.out, args.slug), check=True)  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
