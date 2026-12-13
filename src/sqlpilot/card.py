@@ -284,6 +284,13 @@ def _limitations(
                 " human-written questions."
             ),
             "",
+            (
+                "The training rows and these test sets were translated by the same"
+                " service, so the gain on them may partly reflect matching that"
+                " translation style. The human-translated languages are the"
+                " stronger evidence."
+            ),
+            "",
         ]
     return [
         *lines,

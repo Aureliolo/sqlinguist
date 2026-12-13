@@ -171,6 +171,8 @@ def test_the_card_names_the_model_and_where_each_test_set_came_from(
     assert "MultiSpider dev (the with_English_value variant" in card
     assert "for en, de." in card
     assert "it are our own machine translation of Spider dev" in card
+    assert "translated by the same service" in card
+    assert "human-translated languages are the stronger evidence" in card
     assert "(Yu et al., 2018)" in card
     head = card.split("---")[1]
     assert "name: Spider dev de\n      type: dreamerdeo/multispider" in head
