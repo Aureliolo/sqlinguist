@@ -4,27 +4,36 @@ Usage: sqlpilot-card BASE_JSONL TUNED_JSONL --dev-json DEV_EN --training TRAININ
        --hf-dataset ID --license ID --model-id ID --out DIR [--machine-made it,hi]
        [--adapter] [--single-turn] [--base-single-turn] [--other LABEL=PATH]
        [--code-url URL] [--demo-url URL] [--notebook-url URL]
-       [--adapter-subfolder NAME] [--dataset-card README]
+       [--adapter-subfolder NAME] [--dataset-card README] [--format-check JSONL]
+       [--other-hub LABEL=HUB_ID] [--extra-citations BIB]
 TRAINING_JSON is a dict. The keys method, rank, alpha, epochs, learning_rate, steps,
-batch_size, max_length, target_modules, rows, hardware, platform and selection are
-printed when present. The optional keys source and requirements add a sentence to the
-training data paragraph and the usage section. The key train_file is required: it
+batch_size, max_length, scheduler, dropout, filters, target_modules, rows, hardware,
+platform and selection are printed when present. The optional keys source and
+requirements add a sentence to the training data paragraph and the usage
+section. The key train_file is required: it
 names a JSONL file of training rows with a db_id each (and a language where known),
 relative to TRAINING_JSON's folder, checked against the dev databases. The card is
 refused when the rows are empty or share a database with dev.
 --other LABEL=PATH adds a predictions file of another model to a comparison table.
+--other-hub LABEL=HUB_ID names the Hub model behind an --other label, for a link and
+its reproduce command. --format-check is the base scored in the other prompt format.
+--extra-citations is a BibTeX file added to the citations.
 --dataset-card names the dataset README whose front matter gives the data licence.
 """
 
 import argparse
 import json
 import re
+import statistics
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from sqlpilot.pilot import MODEL_ID, SYSTEM_PROMPT, build_prompt
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+from sqlpilot.pilot import MODEL_ID, SYSTEM_PROMPT, build_prompt, hub_id
 from sqlpilot.release import DEV_NAMES
 from sqlpilot.spiderdata import db_ids_of
 from sqlpilot.summary import (
@@ -38,6 +47,7 @@ from sqlpilot.summary import (
     load_hardness,
     order,
     percent,
+    pooled,
     shared,
     signed,
 )
@@ -46,24 +56,33 @@ TRAINING_KEYS = (
     ("method", "Method"),
     ("rank", "LoRA rank"),
     ("alpha", "LoRA alpha"),
+    ("dropout", "LoRA dropout"),
     ("target_modules", "LoRA target modules"),
     ("epochs", "Epochs"),
     ("steps", "Steps"),
     ("batch_size", "Batch size"),
     ("max_length", "Maximum sequence length"),
     ("learning_rate", "Learning rate"),
+    ("scheduler", "Learning rate scheduler"),
     ("rows", "Training rows"),
     ("hardware", "Hardware"),
     ("platform", "Platform"),
     ("selection", "Iteration chosen by"),
+    ("filters", "Data filters"),
 )
 SCORING = (
-    "Scores are execution accuracy (EX) on the original Spider database, following"
-    " the execution check of Spider's test-suite-sql-eval. They are not test-suite"
-    " accuracy. The answer is the last fenced SQL block, cut at its first statement."
+    "Scores are execution accuracy (EX): the share of questions where the generated"
+    " query returns the same rows as Spider's gold query on the original Spider"
+    " database, following the execution check of Spider's test-suite-sql-eval. They"
+    " are not test-suite accuracy, which also runs every query on extra generated"
+    " databases. The answer is the last fenced SQL block, cut at its first statement."
     " Decoding is batched FP16 greedy with thinking off, on a Kaggle T4. Changes are"
-    " tuned minus base, with a paired bootstrap 95% interval over the questions both"
-    " models answered."
+    " {name} minus {base}, with a paired bootstrap 95% interval{shared}."
+)
+SAME_PROMPT = "Both models got the same prompt."
+POOLED_NOTE = (
+    "The interval of the pooled row is drawn by resampling whole questions across"
+    " languages. Intervals are not adjusted for testing {count} languages."
 )
 SCORER_PATH = "/blob/main/src/sqlpilot/execacc.py"
 PROMPT_DIFFERS = (
@@ -96,7 +115,10 @@ PORTUGUESE_NOTE = (
     "Portuguese (pt) comes from spider-pt (Marchanjo/spider-pt), machine translation"
     " plus manual revision."
 )
-MACHINE_NOTE = "{verb} our own machine translation{plural} of Spider dev."
+MACHINE_NOTE = (
+    "{verb} our own machine translation{plural} of Spider dev, made with Adaption's"
+    " Adaptive Data, the same service that translated the training rows."
+)
 ENGLISH_NOTE = "English (en) is MultiSpider's dev_en, identical to Spider dev."
 MULTISPIDER_NOTE = (
     "{languages} {verb} from MultiSpider (Dou et al., 2023), the with_English_value"
@@ -133,7 +155,18 @@ BIBTEX = """\
     doi = {10.1609/aaai.v37i11.26499}
 }"""
 NAME = "SQLinguist-4B"
-WEIGHT_LICENCES = {"apache-2.0": "Apache-2.0, the licence of Qwen3.5-4B"}
+BASE = MODEL_ID.rpartition("/")[2]
+WEIGHT_LICENCES = {"apache-2.0": "Apache-2.0, kept from Qwen3.5-4B"}
+ADAPTER_CLASS_NOTE = (
+    "PEFT needs the base class the adapter was trained on, which for Qwen3.5-4B is"
+    " AutoModelForImageTextToText. The merged model is a plain causal LM checkpoint,"
+    " so it loads with AutoModelForCausalLM."
+)
+GOLD_HABITS = (
+    "Execution accuracy rewards matching Spider's gold query habits (for example"
+    " grouping by a name, or > against >=). Part of the gain is learning those"
+    " habits, and some answers marked wrong are reasonable."
+)
 MULTISPIDER = "dreamerdeo/multispider"
 PORTUGUESE = "Marchanjo/spider-pt"
 MULTISPIDER_LANGUAGES = ("en", "de", "es", "fr", "ja", "zh", "vi")
@@ -142,10 +175,21 @@ LICENSE_ID = re.compile(r"[A-Za-z0-9][\w.-]*")
 SIZE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)[bB]\b")
 
 
-def _name(language: str) -> str:
+def _name(language: str, *, script: bool = True) -> str:
     name = DEV_NAMES.get(language, language)
-    base, _, script = name.removesuffix(")").partition(" (")
-    return f"{base} ({language}, {script})" if script else f"{base} ({language})"
+    base, _, found = name.removesuffix(")").partition(" (")
+    return (
+        f"{base} ({language}, {found})" if found and script else f"{base} ({language})"
+    )
+
+
+def _script_once(text: str, languages: list[str]) -> str:
+    """Keep a language's script note at its first mention only."""
+    for x in languages:
+        head, found, tail = text.partition(_name(x))
+        short = _name(x, script=False)
+        text = head + found + tail.replace(_name(x), short)
+    return text
 
 
 def _quoted(value: str) -> str:
@@ -359,7 +403,7 @@ def _usage(options: CardOptions, training: dict[str, Any]) -> list[str]:
         "",
         "",
         "def schema_of(db_path):",
-        "    db = sqlite3.connect(db_path)",
+        '    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)',
         '    rows = db.execute("SELECT sql FROM sqlite_master"',
         "                      \" WHERE type = 'table' AND sql IS NOT NULL\")",
         '    return "\\n\\n".join(sql for (sql,) in rows).replace("\\r\\n", "\\n")',
@@ -368,6 +412,8 @@ def _usage(options: CardOptions, training: dict[str, Any]) -> list[str]:
         f'tokenizer = AutoTokenizer.from_pretrained("{tokenizer_id}")',
         *load_lines,
         "",
+        "# Example: schema_of() of Spider's concert_singer database and the question",
+        '# "How many singers do we have?" give the answer SELECT count(*) FROM singer',
         'prompt = USER_TEMPLATE.format(schema=schema_of("db.sqlite"), question="...")',
         *messages,
         "text = tokenizer.apply_chat_template(",
@@ -395,6 +441,8 @@ def _adapter_only(options: CardOptions) -> list[str]:
         return []
     return [
         "### LoRA adapter only",
+        "",
+        ADAPTER_CLASS_NOTE,
         "",
         "```python",
         "from peft import PeftModel",
@@ -456,22 +504,29 @@ def _training_data(
     rows: list[dict[str, Any]], training: dict[str, Any], hf_dataset: str
 ) -> str:
     counts = Counter(row["language"] for row in rows if "language" in row)
-    per_language = ", ".join(
-        f"{x} {counts[x]:,}"
-        for x in sorted(counts, key=lambda language: (language != BASELINE, language))
-    )
+    languages = sorted(counts, key=lambda language: (language != BASELINE, language))
     source = str(training.get("source", "")).rstrip(".")
     parts = [
         (
             f"The model was trained on {len(rows):,} rows from"
             f" {len({row['db_id'] for row in rows})} Spider train databases."
         ),
-        f"Rows per language: {per_language}." if per_language else "",
         f"Source: {source}." if source else "",
         f"Data: [{hf_dataset}](https://huggingface.co/datasets/{hf_dataset}).",
         "Training and test sets both come from Spider, so the gains are in-domain.",
     ]
-    return " ".join(x for x in parts if x)
+    table = [
+        "<details>",
+        "<summary>Rows per language</summary>",
+        "",
+        *_table(
+            ["Language", "Rows"], [[_name(x), f"{counts[x]:,}"] for x in languages]
+        ),
+        "",
+        "</details>",
+    ]
+    text = " ".join(x for x in parts if x)
+    return "\n\n".join([text, *(["\n".join(table)] if languages else [])])
 
 
 def _limitations(
@@ -498,6 +553,8 @@ def _limitations(
         ]
     return [
         *lines,
+        GOLD_HABITS,
+        "",
         (
             "The model was measured on Spider only, with SQLite databases only."
             " Other schemas, other SQL dialects and other benchmarks are untested."
@@ -514,34 +571,84 @@ def _limitations(
 USER = "YOUR_KAGGLE_USER"
 
 
+def _extras(languages: Sequence[str], options: CardOptions) -> list[str]:
+    return [
+        f"--extra {x}=/kaggle/input/ours/dev_{x}.jsonl"
+        for x in languages
+        if x in options.machine_made
+    ]
+
+
+def _push(slug: str, *flags: str) -> str:
+    return " ".join([f"uv run pilot-kaggle push --user {USER} --slug {slug}", *flags])
+
+
+def _other_slug(label: str) -> str:
+    return "sqlpilot-" + re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
+
+
+def _other_commands(options: CardOptions) -> list[str]:
+    """Push and pull commands for each --other model that names a Hub id."""
+    found = dict(options.others)
+    lines: list[str] = []
+    for label, hub in options.other_hubs:
+        covered = list(dict.fromkeys(p["language"] for p in found[label]))
+        each = Counter(p["language"] for p in found[label])
+        extras = _extras(covered, options)
+        slug = _other_slug(label)
+        lines += [
+            _push(
+                slug,
+                *([f"--dataset {USER}/ours"] if extras else []),
+                f"--hub-model {hub}",
+                f"--languages {','.join(covered)}",
+                f"--limit {max(each.values())}",
+                *extras,
+            ),
+            f"uv run pilot-kaggle pull --user {USER} --slug {slug} --out out",
+        ]
+    return lines
+
+
 def _reproduce(languages: list[str], options: CardOptions) -> list[str]:
     model = "/kaggle/input/tuned"
     if options.adapter_subfolder:
         model += f"/{options.adapter_subfolder}"
     tuned_name = model.rsplit("/", 1)[1]
-    extras = [
-        f"--extra {x}=/kaggle/input/ours/dev_{x}.jsonl"
-        for x in languages
-        if x in options.machine_made
-    ]
-    datasets = [
+    extras = _extras(languages, options)
+    machine = [x for x in languages if x in options.machine_made]
+    ours = [f"--dataset {USER}/ours"] if extras else []
+    base = _push(
+        "sqlpilot-base",
+        *ours,
+        *(["--single-turn"] if options.base_single_turn else []),
+        *extras,
+    )
+    tuned = _push(
+        "sqlpilot-tuned",
         f"--dataset {USER}/tuned",
-        *([f"--dataset {USER}/ours"] if extras else []),
-    ]
-    base = f"uv run pilot-kaggle push --user {USER} --slug sqlpilot-base"
-    tuned = " ".join([
-        f"uv run pilot-kaggle push --user {USER} --slug sqlpilot-tuned",
-        *datasets,
+        *ours,
         f"--model {model}",
         *(["--single-turn"] if options.single_turn else []),
         *extras,
-    ])
+    )
+    folder = (
+        f"the `{options.adapter_subfolder}` folder"
+        if options.adapter_subfolder
+        else "the files"
+    )
     intro = " ".join([
         "From a checkout of the code repository.",
-        f"`{USER}/tuned` is a Kaggle dataset holding this model's files.",
+        (
+            f"`{USER}/tuned` is a Kaggle dataset holding this model's files:"
+            f" download {folder} from https://huggingface.co/{options.model_id}"
+            " and upload it as a Kaggle dataset named `tuned`."
+        ),
         *([f"`{USER}/ours` holds the machine-made dev files."] if extras else []),
         "`dev_en.json` is MultiSpider's English dev file.",
     ])
+    flags = f" --machine-made {','.join(machine)}" if machine else ""
+    pair = f"out/predictions-base.jsonl out/predictions-{tuned_name}.jsonl"
     return [
         "## Reproduce",
         "",
@@ -550,11 +657,14 @@ def _reproduce(languages: list[str], options: CardOptions) -> list[str]:
         "```",
         base,
         tuned,
+        *_other_commands(options),
         f"uv run pilot-kaggle pull --user {USER} --slug sqlpilot-base --out out",
         f"uv run pilot-kaggle pull --user {USER} --slug sqlpilot-tuned --out out",
+        f"uv run pilot-summary --compare {pair} --by-hardness dev_en.json",
+        f"uv run pilot-charts {pair} --dev-json dev_en.json --out charts{flags}",
         (
-            "uv run pilot-summary --compare out/predictions-base.jsonl"
-            f" out/predictions-{tuned_name}.jsonl --by-hardness dev_en.json"
+            f"uv run pilot-demo {pair} --dev-json dev_en.json --out demo{flags}"
+            + "".join(f" --extra {x}=dev_{x}.jsonl" for x in machine)
         ),
         "```",
         "",
@@ -580,8 +690,9 @@ def _licence(options: CardOptions) -> list[str]:
         *(
             [
                 (
-                    f"Training data: {options.data_licence}, as stated on the card"
-                    f" of {options.hf_dataset}."
+                    f"Training data: released separately under {options.data_licence},"
+                    f" as stated on the card of {options.hf_dataset}. The Spider"
+                    " questions it comes from are CC BY-SA 4.0."
                 )
             ]
             if options.data_licence
@@ -596,12 +707,25 @@ def _size(label: str) -> float | None:
     return float(found[1]) if found else None
 
 
-def _reading(differences: dict[str, Difference], languages: list[str]) -> list[str]:
-    """Say which changes have an interval above zero, below zero or across it."""
+def _reading(
+    differences: dict[str, Difference],
+    languages: list[str],
+    overall: Difference | None,
+) -> list[str]:
+    """Lead with the pooled change, then say which per-language intervals clear zero."""
     above = [x for x in languages if differences[x].interval[0] > 0]
     below = [x for x in languages if differences[x].interval[1] < 0]
     within = [x for x in languages if x not in above and x not in below]
     sentences: list[str] = []
+    if overall:
+        verb = "gains" if overall.difference > 0 else "loses"
+        low, high = (signed(x) for x in overall.interval)
+        lead = (
+            f"Across all human-checked languages pooled, tuning {verb}"
+            f" {abs(100 * overall.difference):.1f} points, with a 95% interval"
+            f" of [{low}, {high}]."
+        )
+        sentences.append(lead)
     for found, verb, side in ((above, "gains", "above"), (below, "loses", "below")):
         if found:
             points = sorted(abs(100 * differences[x].difference) for x in found)
@@ -624,27 +748,35 @@ def _reading(differences: dict[str, Difference], languages: list[str]) -> list[s
     return [" ".join(sentences), ""]
 
 
+@dataclass(frozen=True)
+class Notes:
+    pooled: Difference | None
+    trimmed: bool
+    format_check: str
+
+
 def _results(
     differences: dict[str, Difference],
     ordered: list[str],
     options: CardOptions,
+    notes: Notes,
 ) -> list[str]:
     machine_made = options.machine_made
     header = [
         "Language",
         "Questions",
-        "Base",
-        "Tuned",
+        BASE,
+        NAME,
         "Change (points)",
         "95% interval",
-        "Only base right",
-        "Only tuned right",
+        f"Only {BASE} right",
+        f"Only {NAME} right",
     ]
 
-    def rows(wanted: list[str]) -> list[list[str]]:
+    def rows(wanted: list[Difference], names: list[str]) -> list[list[str]]:
         return [
             [
-                _name(x),
+                name,
                 str(d.questions),
                 _score(d.first_accuracy, d.questions),
                 _score(d.second_accuracy, d.questions),
@@ -652,21 +784,36 @@ def _results(
                 str(d.test.only_first),
                 str(d.test.only_second),
             ]
-            for x in wanted
-            if (d := differences[x])
+            for d, name in zip(wanted, names, strict=True)
         ]
 
     human = [x for x in ordered if x not in machine_made]
     machine = [x for x in ordered if x in machine_made]
+    pooled_rows = [notes.pooled] if notes.pooled else []
     body = [
         "## Results",
         "",
-        *_reading(differences, ordered),
-        _scoring(options.code_url),
+        *_reading(differences, ordered, notes.pooled),
+        _scoring(options.code_url, trimmed=notes.trimmed),
         "Each score is followed by the number of questions answered correctly.",
-        *([PROMPT_DIFFERS] if options.base_single_turn != options.single_turn else []),
+        *([POOLED_NOTE.format(count=len(ordered))] if notes.pooled else []),
+        *(
+            [PROMPT_DIFFERS]
+            if options.base_single_turn != options.single_turn
+            else [SAME_PROMPT]
+        ),
+        *([notes.format_check] if notes.format_check else []),
         "",
-        *_table(header, rows(human)),
+        *_table(
+            header,
+            rows(
+                [*pooled_rows, *(differences[x] for x in human)],
+                [
+                    *(["All human-checked languages"] * len(pooled_rows)),
+                    *map(_name, human),
+                ],
+            ),
+        ),
         "",
     ]
     if machine:
@@ -675,31 +822,51 @@ def _results(
             "",
             "These questions were translated by machine and not checked by people.",
             "",
-            *_table(header, rows(machine)),
+            *_table(
+                header,
+                rows([differences[x] for x in machine], list(map(_name, machine))),
+            ),
             "",
         ]
     return [
         *body,
-        "![Execution accuracy per language](accuracy.png)",
+        (
+            "![Change in execution accuracy per language, tuned minus base, with the"
+            " paired 95% interval](accuracy.png)"
+        ),
         "",
-        "Whiskers: 95% bootstrap interval of each model's accuracy.",
+        (
+            "Bars: change in accuracy per language, in points. Whiskers: the paired"
+            " 95% interval of the change, the same numbers as the table. Hatched bars"
+            " are machine-translated."
+        ),
         "",
     ]
 
 
-def _scoring(code_url: str) -> str:
+def _scoring(code_url: str, *, trimmed: bool) -> str:
+    scoring = SCORING.format(
+        name=NAME,
+        base=BASE,
+        shared=" over the questions both models answered" if trimmed else "",
+    )
     if not code_url:
-        return SCORING
-    return f"{SCORING} The scorer is [execacc.py]({code_url.rstrip('/')}{SCORER_PATH})."
+        return scoring
+    return f"{scoring} The scorer is [execacc.py]({code_url.rstrip('/')}{SCORER_PATH})."
+
+
+def _seconds(predictions: list[Prediction], language: str) -> str:
+    found = [p["seconds"] for p in predictions if p["language"] == language]
+    return f"{statistics.median(found):.2f}"
 
 
 def _others(
-    others: tuple[tuple[str, list[Prediction]], ...],
-    tuned: list[Prediction],
-    ordered: list[str],
+    options: CardOptions, tuned: list[Prediction], ordered: list[str]
 ) -> list[str]:
+    others = options.others
     if not others:
         return []
+    hubs = dict(options.other_hubs)
     own = _size(NAME)
     larger = [
         f"{label} ({size:g}B)"
@@ -709,14 +876,22 @@ def _others(
     lines: list[list[str]] = []
     for label, predictions in others:
         found = {d.language: d for d in compare(predictions, tuned)}
+        theirs, ours = shared(predictions, tuned)
+        name = (
+            f"[{label}](https://huggingface.co/{hubs[label]})"
+            if label in hubs
+            else label
+        )
         lines += [
             [
-                label,
+                name,
                 _name(x),
                 str(d.questions),
                 _score(d.first_accuracy, d.questions),
                 _score(d.second_accuracy, d.questions),
                 *_change(d.first_accuracy, d.second_accuracy, d.interval),
+                _seconds(theirs, x),
+                _seconds(ours, x),
             ]
             for x in ordered
             if (d := found.get(x))
@@ -725,8 +900,12 @@ def _others(
         "### Compared with other models",
         "",
         (
-            f"Each row is scored on the questions the other model shares with {NAME}"
-            " in that language. Changes are tuned minus the other model."
+            "The questions are the same seeded sample of question indices in every"
+            " language, picked as the --limit option of pilot-kaggle picks them. We ran"
+            " each model ourselves in the same harness, with the same prompt and"
+            f" scorer. Each row is scored on the questions the other model shares with"
+            f" {NAME} in that language. Changes are {NAME} minus the other model."
+            " Seconds per question are medians of the batched runs."
         ),
         *(
             [f"{_join(larger)} {_are(larger)} larger than {NAME} ({own:g}B)."]
@@ -740,9 +919,11 @@ def _others(
                 "Language",
                 "Questions",
                 "Other model",
-                "Tuned",
+                NAME,
                 "Change (points)",
                 "95% interval",
+                "Other model seconds per question",
+                f"{NAME} seconds per question",
             ],
             lines,
         ),
@@ -759,8 +940,8 @@ def _hardness(
         "Language",
         "Hardness",
         "Questions",
-        "Base",
-        "Tuned",
+        BASE,
+        NAME,
         "Change (points)",
         "95% interval",
     ]
@@ -832,6 +1013,39 @@ class CardOptions:
     demo_url: str = ""
     notebook_url: str = ""
     adapter_subfolder: str = ""
+    other_hubs: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    format_check: list[Prediction] = field(default_factory=list[Prediction])
+    extra_citations: str = ""
+
+
+def _format_check(
+    other_format: list[Prediction], base: list[Prediction], *, base_single_turn: bool
+) -> str:
+    found = compare(other_format, base)
+    if not found:
+        return ""
+    largest = max(abs(100 * d.difference) for d in found)
+    moved = sum(d.interval[0] > 0 or d.interval[1] < 0 for d in found)
+    where = "in its own turn" if base_single_turn else "inside the user turn"
+    count = (
+        "none" if not moved else f"{moved} {'language' if moved == 1 else 'languages'}"
+    )
+    return (
+        f"Scored with the system text {where} instead, the base model moves by at"
+        f" most {largest:.1f} points in any language, and in {count} significantly."
+    )
+
+
+def _model_entry(model_id: str) -> str:
+    owner = model_id.partition("/")[0]
+    return "\n".join([
+        f"@misc{{{model_id.replace('/', '-')},",
+        f"    title = {{{NAME}: multilingual text-to-SQL, tuned from {BASE}}},",
+        f"    author = {{{owner}}},",
+        "    howpublished = {Hugging Face model},",
+        f"    url = {{https://huggingface.co/{model_id}}}",
+        "}",
+    ])
 
 
 def build_card(
@@ -844,12 +1058,26 @@ def build_card(
     """Return the card text."""
     machine_made, adapter = options.machine_made, options.adapter
     full_tuned = tuned
+    trimmed = len(shared(base, tuned)[0]) != len(base) or len(
+        shared(base, tuned)[1]
+    ) != len(tuned)
     base, tuned = shared(base, tuned)
     languages = _languages(tuned)
     _same_questions(tuned, languages)
     _known_sources(languages, machine_made)
     differences = {d.language: d for d in compare(base, tuned)}
     ordered = order(languages, machine_made)
+    human_base = [p for p in base if p["language"] not in machine_made]
+    human_tuned = [p for p in tuned if p["language"] not in machine_made]
+    notes = Notes(
+        pooled(human_base, human_tuned) if human_base else None,
+        trimmed,
+        _format_check(
+            options.format_check, base, base_single_turn=options.base_single_turn
+        )
+        if options.format_check
+        else "",
+    )
     kind = (
         f"A LoRA adapter for {MODEL_ID} that writes"
         if adapter
@@ -864,16 +1092,11 @@ def build_card(
             f" {len(languages)} languages."
         ),
         "",
-        *_results(differences, ordered, options),
-        *_others(options.others, full_tuned, ordered),
+        *_results(differences, ordered, options, notes),
+        *_others(options, full_tuned, ordered),
         *_hardness(
             by_hardness(base, tuned, labels),
-            by_hardness(
-                [p for p in base if p["language"] not in machine_made],
-                [p for p in tuned if p["language"] not in machine_made],
-                labels,
-                pooled=True,
-            ),
+            by_hardness(human_base, human_tuned, labels, pooled=True),
             machine_made,
         ),
         *provenance(languages, machine_made),
@@ -894,14 +1117,18 @@ def build_card(
         "## Citation",
         "",
         "```bibtex",
-        BIBTEX,
+        "\n\n".join([
+            BIBTEX,
+            _model_entry(options.model_id),
+            *filter(None, [options.extra_citations]),
+        ]),
         "```",
         "",
     ]
     front = _front_matter(
         languages, {x: differences[x].second_accuracy for x in languages}, options
     )
-    return "\n".join([*front, *body])
+    return "\n".join([*front, _script_once("\n".join(body), languages)])
 
 
 def _other(value: str) -> tuple[str, Path]:
@@ -910,6 +1137,14 @@ def _other(value: str) -> tuple[str, Path]:
         msg = f"expected LABEL=PATH, got {value!r}"
         raise argparse.ArgumentTypeError(msg)
     return label, Path(path)
+
+
+def _hub(value: str) -> tuple[str, str]:
+    label, _, found = value.partition("=")
+    if not label or not found:
+        msg = f"expected LABEL=HUB_ID, got {value!r}"
+        raise argparse.ArgumentTypeError(msg)
+    return label, hub_id(found)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -947,6 +1182,22 @@ def main(argv: list[str] | None = None) -> None:
         metavar="LABEL=PATH",
         help="predictions of another model, added to a comparison table (repeatable)",
     )
+    _ = parser.add_argument(
+        "--other-hub",
+        type=_hub,
+        action="append",
+        default=[],
+        metavar="LABEL=HUB_ID",
+        help="the Hub model behind an --other label (repeatable)",
+    )
+    _ = parser.add_argument(
+        "--format-check",
+        type=Path,
+        help="the base predictions scored in the other prompt format",
+    )
+    _ = parser.add_argument(
+        "--extra-citations", type=Path, help="a BibTeX file added to the citations"
+    )
     _ = parser.add_argument("--code-url", default="")
     _ = parser.add_argument("--demo-url", default="")
     _ = parser.add_argument("--notebook-url", default="")
@@ -961,6 +1212,8 @@ def main(argv: list[str] | None = None) -> None:
         help="the dataset README whose front matter names the data licence",
     )
     args = parser.parse_args(argv)
+    if unknown := [x for x, _ in args.other_hub if x not in {y for y, _ in args.other}]:
+        parser.error(f"--other-hub has no matching --other: {', '.join(unknown)}")
     training = json.loads(args.training.read_text(encoding="utf-8"))
     rows = _train_rows(training, args.training.parent)
     base, tuned, labels = (
@@ -989,6 +1242,13 @@ def main(argv: list[str] | None = None) -> None:
             demo_url=args.demo_url,
             notebook_url=args.notebook_url,
             adapter_subfolder=args.adapter_subfolder,
+            other_hubs=tuple(args.other_hub),
+            format_check=load(args.format_check) if args.format_check else [],
+            extra_citations=(
+                args.extra_citations.read_text(encoding="utf-8").strip()
+                if args.extra_citations
+                else ""
+            ),
         ),
     )
     from sqlpilot.charts import write_charts  # ruff: ignore[import-outside-top-level] - matplotlib is an optional group

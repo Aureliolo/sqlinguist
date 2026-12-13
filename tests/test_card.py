@@ -248,7 +248,8 @@ def test_the_machine_languages_are_joined_with_and_and_pluralised(
         "it,hi",
         languages=("en", "it", "hi"),
     )
-    assert "The test sets for Italian (it) and Hindi (hi, Devanagari) are" in card
+    assert "The test sets for Italian (it) and Hindi (hi) are" in card
+    assert card.count("Devanagari") == 1
     assert "are our own machine translations of Spider dev" in card
 
 
@@ -320,7 +321,7 @@ def test_every_interval_cell_is_a_signed_pair() -> None:
     ids = {"en": range(20)}
     card = build_card(_answers(ids, 4), _answers(ids, 2), ["easy"] * 20, {}, _options())
     cells = re.findall(r"\| (\[[^|]*\]) \|", card)
-    assert len(cells) == 3
+    assert len(cells) == 4
     assert all(re.fullmatch(r"\[[+-]\d+\.\d, [+-]\d+\.\d\]", c) for c in cells)
 
 
@@ -399,7 +400,7 @@ def test_each_row_shows_correct_counts_and_the_questions_only_one_model_got_righ
     None
 ):
     card = _card({"en": (4, 2)})
-    assert "Only base right | Only tuned right" in card
+    assert "Only Qwen3.5-4B right | Only SQLinguist-4B right" in card
     assert "| English (en) | 100 | 25.0% (25) | 50.0% (50) | +25.0 | [" in card
     row = next(x for x in card.splitlines() if x.startswith("| English (en) | 100 |"))
     assert row.endswith("| 0 | 25 |")
@@ -486,7 +487,9 @@ def test_training_data_facts_come_from_the_rows_and_the_training_json(
     )
     assert "## Training data" in card
     assert "trained on 3 rows from 3 Spider train databases." in card
-    assert "Rows per language: en 2, de 1." in card
+    assert "| English (en) | 2 |" in card
+    assert "| German (de) | 1 |" in card
+    assert "Rows per language" in card
     assert "Source: Spider train questions, machine-translated." in card
     assert "[someone/data](https://huggingface.co/datasets/someone/data)" in card
     assert "the gains are in-domain" in card
@@ -551,8 +554,10 @@ def test_links_appear_only_when_given_and_the_scorer_links_to_the_code(
 
 def test_the_scoring_text_names_the_metric_precisely() -> None:
     card = _card({"en": (4, 2)})
-    assert "execution accuracy (EX) on the original Spider database" in card
-    assert "They are not test-suite accuracy." in card
+    assert "execution accuracy (EX): the share of questions where" in card
+    assert card.count("(EX)") == 1
+    assert "on the original Spider database" in card
+    assert "They are not test-suite accuracy, which also runs every query" in card
     assert "last fenced SQL block, cut at its first statement" in card
     assert "batched FP16 greedy" in card
 
@@ -570,7 +575,10 @@ def test_reproduce_commands_follow_the_options_and_bibtex_is_given(
     )
     assert "## Reproduce" in card
     repro = card.split("## Reproduce")[1]
-    assert "push --user YOUR_KAGGLE_USER --slug sqlpilot-base\n" in repro
+    assert (
+        "push --user YOUR_KAGGLE_USER --slug sqlpilot-base"
+        " --dataset YOUR_KAGGLE_USER/ours --extra it=/kaggle/input/ours/dev_it.jsonl\n"
+    ) in repro
     assert (
         "push --user YOUR_KAGGLE_USER --slug sqlpilot-tuned"
         " --dataset YOUR_KAGGLE_USER/tuned --dataset YOUR_KAGGLE_USER/ours"
@@ -599,7 +607,9 @@ def test_the_adapter_only_snippet_loads_from_the_subfolder(tmp_path: Path) -> No
     assert "### LoRA adapter only" in card
     assert 'PeftModel.from_pretrained(model, "someone/model",' in card
     assert "AutoModelForImageTextToText.from_pretrained(" in card
-    assert "AutoModelForCausalLM" not in card.split("### LoRA adapter only")[1]
+    adapter = card.split("### LoRA adapter only")[1]
+    assert "AutoModelForCausalLM" not in adapter.split("```python")[1]
+    assert "so it loads with AutoModelForCausalLM" in adapter
     assert 'subfolder="adapter"' in card
     assert "### LoRA adapter only" not in _run(tmp_path, {})
     code = re.search(r"```python\nfrom peft.*?\n```", card, re.DOTALL)
@@ -658,8 +668,11 @@ def test_the_licence_section_names_the_weights_and_the_data_licence(
         "---\nlicense: cc-by-sa-4.0\ntags:\n- x\n---\n# Data\n", encoding="utf-8"
     )
     card = _run(tmp_path, {}, ("train_db",), "--dataset-card", str(dataset))
-    assert "## Licence\n\nWeights: Apache-2.0, the licence of Qwen3.5-4B.\n" in card
-    assert "Training data: cc-by-sa-4.0, as stated on the card of someone/data." in card
+    assert "## Licence\n\nWeights: Apache-2.0, kept from Qwen3.5-4B.\n" in card
+    assert (
+        "Training data: released separately under cc-by-sa-4.0, as stated on the card"
+        " of someone/data. The Spider questions it comes from are CC BY-SA 4.0."
+    ) in card
     assert "Training data:" not in _run(tmp_path, {}).split("## Licence")[1]
     for text in ("---\ntags:\n- x\n---\n", "# Data\n", "# T\n---\nlicense: mit\n---\n"):
         _ = dataset.write_text(text, encoding="utf-8")
@@ -667,6 +680,242 @@ def test_the_licence_section_names_the_weights_and_the_data_licence(
             _ = _run(tmp_path, {}, ("train_db",), "--dataset-card", str(dataset))
 
 
-def test_the_chart_captions_say_what_the_whiskers_are() -> None:
+def test_the_first_chart_is_the_change_with_the_paired_interval() -> None:
     card = _card({"en": (4, 2)})
-    assert "Whiskers: 95% bootstrap interval of each model's accuracy." in card
+    assert "![Change in execution accuracy per language, tuned minus base" in card
+    assert "Whiskers: the paired 95% interval of the change, the same numbers" in card
+    assert "bootstrap interval of each model's accuracy" not in card
+
+
+def test_the_pooled_row_leads_the_table_and_the_summary() -> None:
+    card = _card({"en": (4, 2), "de": (3, 3), "it": (4, 2)})
+    assert card.index(
+        "Across all human-checked languages pooled, tuning gains 12.5"
+    ) < (card.index("Tuning gains"))
+    row = next(x for x in card.splitlines() if x.startswith("| All human-checked"))
+    assert row.startswith("| All human-checked languages | 200 | 29.5% (59) |")
+    assert "Italian" not in row
+    assert card.index(row) < card.index("| English (en) | 100 |")
+    assert "resampling whole questions across languages" in card
+    assert "not adjusted for testing 3 languages" in card
+
+
+def test_the_tables_name_the_models() -> None:
+    card = _card({"en": (4, 2)})
+    assert "| Language | Questions | Qwen3.5-4B | SQLinguist-4B | Change" in card
+    assert "| Language | Hardness | Questions | Qwen3.5-4B | SQLinguist-4B |" in card
+    assert "| Base |" not in card
+    assert "| Tuned |" not in card
+
+
+def test_the_card_says_both_models_got_the_same_prompt_only_when_they_did() -> None:
+    assert "Both models got the same prompt." in _card({"en": (4, 2)})
+    differs = CardOptions(
+        ("it",), "someone/data", "mit", "someone/model", "disjoint", single_turn=True
+    )
+    assert "Both models got the same prompt." not in _card({"en": (4, 2)}, differs)
+
+
+def test_the_questions_both_models_answered_appears_only_when_the_counts_differ() -> (
+    None
+):
+    base, tuned = _pair({"en": (4, 2)})
+    assert "both models answered" not in build_card(
+        base, tuned, ["easy"] * 100, {}, _options()
+    )
+    card = build_card(base, tuned[:60], ["easy"] * 100, {}, _options())
+    assert "over the questions both models answered." in card
+
+
+@pytest.mark.parametrize(
+    ("single", "where"),
+    [(False, "inside the user turn"), (True, "in its own turn")],
+)
+def test_the_format_check_states_the_largest_move_and_how_many_are_significant(
+    *, single: bool, where: str
+) -> None:
+    ids = {"en": range(100), "de": range(100)}
+    other = _answers(ids, 4)
+    other[0]["correct"] = not other[0]["correct"]
+    base, tuned = _pair({"en": (4, 2), "de": (4, 2)})
+    options = CardOptions(
+        ("it",),
+        "someone/data",
+        "mit",
+        "someone/model",
+        "disjoint",
+        base_single_turn=single,
+        single_turn=single,
+        format_check=other,
+    )
+    card = build_card(base, tuned, ["easy"] * 100, {}, options)
+    assert (
+        f"Scored with the system text {where} instead, the base model moves by at"
+        " most 1.0 points in any language, and in none significantly."
+    ) in card
+    assert "format_check" not in _card({"en": (4, 2)})
+    big = _answers(ids, 2)
+    options = CardOptions(
+        ("it",), "someone/data", "mit", "someone/model", "disjoint", format_check=big
+    )
+    card = build_card(base, tuned, ["easy"] * 100, {}, options)
+    assert (
+        "by at most 25.0 points in any language, and in 2 languages significantly"
+        in card
+    )
+
+
+def test_the_format_check_option_reads_a_predictions_file(tmp_path: Path) -> None:
+    other = _predictions(tmp_path / "other.jsonl", 3)
+    card = _run(tmp_path, {}, ("train_db",), "--format-check", str(other))
+    assert "the base model moves by at most" in card
+
+
+def test_the_other_models_table_links_the_hub_model_and_gives_seconds() -> None:
+    base, tuned = _pair({"en": (4, 2)})
+    seven = _answers({"en": range(40)}, 5)
+    for p in seven:
+        p["seconds"] = 2.5
+    options = CardOptions(
+        ("it",),
+        "someone/data",
+        "mit",
+        "someone/model",
+        "disjoint",
+        others=(("OmniSQL-7B", seven),),
+        other_hubs=(("OmniSQL-7B", "Org/OmniSQL-7B"),),
+    )
+    card = build_card(base, tuned, ["easy"] * 100, {}, options)
+    section = card.split("### Compared with other models")[1].split("###")[0]
+    assert (
+        "[OmniSQL-7B](https://huggingface.co/Org/OmniSQL-7B) | English (en) | 40"
+        in section
+    )
+    assert section.rstrip().splitlines()[-1].endswith("| 2.50 | 1.00 |")
+    assert (
+        "Other model seconds per question | SQLinguist-4B seconds per question"
+        in section
+    )
+    assert "same seeded sample of question indices in every language" in section
+    assert "same harness, with the same prompt and scorer" in section
+
+
+def test_other_hub_needs_a_matching_other_label(tmp_path: Path) -> None:
+    other = _predictions(tmp_path / "other.jsonl", 5)
+    with pytest.raises(SystemExit):
+        _ = _run(tmp_path, {}, ("train_db",), "--other-hub", "Ghost=Org/Ghost")
+    with pytest.raises(SystemExit):
+        _ = _run(
+            tmp_path,
+            {},
+            ("train_db",),
+            "--other",
+            f"Big-9B={other}",
+            "--other-hub",
+            "Big-9B",
+        )
+    card = _run(
+        tmp_path,
+        {},
+        ("train_db",),
+        "--other",
+        f"Big-9B={other}",
+        "--other-hub",
+        "Big-9B=Org/Big-9B",
+    )
+    assert "[Big-9B](https://huggingface.co/Org/Big-9B)" in card
+
+
+def test_the_reproduce_block_makes_every_row_of_the_table(tmp_path: Path) -> None:
+    other = _predictions(tmp_path / "other.jsonl", 5, ("en", "it"))
+    card = _run(
+        tmp_path,
+        {},
+        ("train_db",),
+        "--single-turn",
+        "--base-single-turn",
+        "--adapter-subfolder",
+        "adapter",
+        "--other",
+        f"Big-9B={other}",
+        "--other-hub",
+        "Big-9B=Org/Big-9B",
+    )
+    repro = card.split("## Reproduce")[1].split("## Licence")[0]
+    ours = "--dataset YOUR_KAGGLE_USER/ours"
+    extra = "--extra it=/kaggle/input/ours/dev_it.jsonl"
+    assert f"--slug sqlpilot-base {ours} --single-turn {extra}\n" in repro
+    assert f"--model /kaggle/input/tuned/adapter --single-turn {extra}\n" in repro
+    assert (
+        f"--slug sqlpilot-big-9b {ours} --hub-model Org/Big-9B"
+        f" --languages en,it --limit 20 {extra}\n"
+    ) in repro
+    assert "pull --user YOUR_KAGGLE_USER --slug sqlpilot-big-9b --out out\n" in repro
+    assert (
+        "uv run pilot-charts out/predictions-base.jsonl out/predictions-adapter.jsonl"
+        " --dev-json dev_en.json --out charts --machine-made it\n"
+    ) in repro
+    assert (
+        "uv run pilot-demo out/predictions-base.jsonl out/predictions-adapter.jsonl"
+        " --dev-json dev_en.json --out demo --machine-made it"
+        " --extra it=dev_it.jsonl\n"
+    ) in repro
+    assert (
+        "download the `adapter` folder from https://huggingface.co/someone/model"
+        " and upload it as a Kaggle dataset named `tuned`"
+    ) in repro
+    assert "--single-turn" not in _run(tmp_path, {}).split("## Reproduce")[1]
+
+
+def test_optional_training_keys_are_printed_when_given(tmp_path: Path) -> None:
+    card = _run(
+        tmp_path,
+        {"scheduler": "cosine", "dropout": 0.05, "filters": ["length", "language"]},
+    )
+    assert "- Learning rate scheduler: cosine\n" in card
+    assert "- LoRA dropout: 0.05\n" in card
+    assert "- Data filters: length, language\n" in card
+    assert "scheduler" not in _run(tmp_path, {})
+
+
+def test_the_snippet_opens_the_database_read_only_with_a_worked_example() -> None:
+    card = _card({"en": (4, 2)})
+    assert 'sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)' in card
+    assert "concert_singer" in card
+    assert '"How many singers do we have?"' in card
+    assert "SELECT count(*) FROM singer" in card
+
+
+def test_a_script_note_appears_only_at_the_first_mention(tmp_path: Path) -> None:
+    card = _run(
+        tmp_path, {}, ("train_db",), "--machine-made", "hi", languages=("en", "hi")
+    )
+    body = card.split("---", 2)[2]
+    assert body.count("Hindi (hi, Devanagari)") == 1
+    assert body.count("Hindi (hi)") > 3
+    assert body.index("Hindi (hi, Devanagari)") < body.index("Hindi (hi)")
+
+
+def test_test_sets_names_the_translation_service_and_limitations_the_gold_habits(
+    tmp_path: Path,
+) -> None:
+    card = _run(tmp_path, {})
+    sets = card.split("## Test sets")[1].split("##")[0]
+    assert (
+        "made with Adaption's Adaptive Data, the same service that translated" in sets
+    )
+    assert "Spider's gold query habits" in card.split("## Limitations")[1]
+    assert "> against >=" in card
+
+
+def test_the_model_gets_a_citation_and_a_given_bibtex_file_is_appended(
+    tmp_path: Path,
+) -> None:
+    bib = tmp_path / "extra.bib"
+    _ = bib.write_text("@article{omni, title = {OmniSQL}}\n", encoding="utf-8")
+    card = _run(tmp_path, {}, ("train_db",), "--extra-citations", str(bib))
+    block = card.split("```bibtex")[1]
+    assert "@misc{someone-model," in block
+    assert "url = {https://huggingface.co/someone/model}" in block
+    assert block.rstrip().endswith("@article{omni, title = {OmniSQL}}\n```")
+    assert "@article{omni" not in _run(tmp_path, {})
