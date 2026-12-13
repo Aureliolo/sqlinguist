@@ -11,6 +11,7 @@ there shows the English text, marked.
 import argparse
 import math
 import re
+import statistics
 import tempfile
 from dataclasses import dataclass
 from html import escape
@@ -108,7 +109,7 @@ SOURCES = {
     ),
     "pt": "spider-pt (machine translation plus manual revision)",
 }
-OWN_TRANSLATION = "our own machine translation"
+OWN_TRANSLATION = "Our own machine translation"
 INTRO = (
     "{tuned} is {base} tuned to write SQL from questions in {count}, scored by"
     " running its SQL on the Spider databases."
@@ -252,10 +253,7 @@ def _sources(languages: Sequence[str], machine_made: Sequence[str]) -> str:
         source = OWN_TRANSLATION if language in machine_made else SOURCES.get(language)
         if source is not None:
             groups.setdefault(source, []).append(NAMES.get(language, language))
-    return "".join(
-        f" {source[0].upper()}{source[1:]} for {_join(names)}."
-        for source, names in groups.items()
-    )
+    return "".join(f" {source} for {_join(names)}." for source, names in groups.items())
 
 
 def _names(languages: Sequence[Difference]) -> str:
@@ -372,7 +370,7 @@ def _is_name(token: Token) -> bool:
     kind = str(token.ttype)
     if kind.startswith("Token.Keyword"):
         return not set(token.value.upper().split()) <= SQL_KEYWORDS
-    return kind == "Token.Name"
+    return kind.startswith("Token.Name")
 
 
 def shape(sql: str) -> tuple[frozenset[str], frozenset[str]] | None:
@@ -392,10 +390,12 @@ def shape(sql: str) -> tuple[frozenset[str], frozenset[str]] | None:
     for k, token in enumerate(tokens):
         section = _section(section, token)
         qualifier = k + 1 < len(tokens) and tokens[k + 1].value == "."
-        if not _is_name(token) or qualifier:
-            continue
         previous = tokens[k - 1].value.upper() if k else ""
-        if section == "from" and (_joins(previous) or previous == ","):
+        table = section == "from" and (_joins(previous) or previous == ",")
+        quoted = table and str(token.ttype) == "Token.Literal.String.Symbol"
+        if not (_is_name(token) or quoted) or qualifier:
+            continue
+        if table:
             tables.add(_word(token.value))
         elif section == "filter":
             names.add(_word(token.value))
@@ -403,7 +403,7 @@ def shape(sql: str) -> tuple[frozenset[str], frozenset[str]] | None:
 
 
 def slip(question: str, language: str) -> bool:
-    if " ?" in question:
+    if any(mark in question for mark in (" ?", " .", " ,")):
         return True
     foreign = language in {"de", "fr"} or NON_LATIN.search(question) is not None
     return language != "en" and foreign and QUOTED_LATIN.search(question) is not None
@@ -496,6 +496,8 @@ def _view(
             [*([tag] if tag else []), *(["English text"] * (i >= len(questions)))],
         )
 
+    typical = statistics.median(len(text(i)) for i in ids) if ids else 0
+
     def pick(
         ids: list[int],
         count: int,
@@ -503,13 +505,13 @@ def _view(
         *,
         prefer: Callable[[Prediction], bool] = _any,
     ) -> str:
-        def rank(i: int) -> tuple[bool, bool, int, int, int]:
+        def rank(i: int) -> tuple[bool, bool, int, float, int]:
             level = options.hardness[i] if i < len(options.hardness) else ""
             return (
                 not prefer(tuned[i]),
                 slip(text(i), language),
                 HARDNESS_ORDER.get(level, len(HARDNESS_ORDER)),
-                len(text(i)),
+                abs(len(text(i)) - typical),
                 i,
             )
 
@@ -630,8 +632,7 @@ def build(
     ])
 
 
-def _questions(path: Path) -> list[str]:
-    items = read_dev(path)
+def _questions(items: Sequence[Mapping[str, object]]) -> list[str]:
     return [str(item["question"]) for item in items]
 
 
@@ -663,7 +664,7 @@ def main(argv: list[str] | None = None) -> None:
     local = {k: Path(v) for k, _, v in (x.partition("=") for x in args.extra)}
     base, tuned = load(args.base), load(args.tuned)
     items = read_dev(args.dev_json)
-    english = [str(item["question"]) for item in items]
+    english = _questions(items)
     languages = [
         language
         for language in dict.fromkeys(p["language"] for p in base)
@@ -673,7 +674,7 @@ def main(argv: list[str] | None = None) -> None:
     if unknown:
         parser.error(f"no dev file for {','.join(unknown)}: add --extra LANG=PATH")
     translated = {
-        language: _questions(dev_file(language, args.data, local))
+        language: _questions(read_dev(dev_file(language, args.data, local)))
         for language in languages
     }
     try:

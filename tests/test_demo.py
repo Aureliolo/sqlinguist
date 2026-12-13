@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from sqlpilot.summary import Prediction
 
 QUESTIONS = [f"question {'x' * i}" for i in range(14)]
-QUESTIONS[3] = "<script>"
+QUESTIONS[3] = "<script>" + "x" * 8
 
 
 def preds(language: str, correct: list[bool], tag: str) -> list[Prediction]:
@@ -102,12 +102,12 @@ def test_examples_are_eight_wins_one_regression_and_two_failures() -> None:
     broke, failures = rest.split('class="ex fail"', 1)
     assert "tuned sql 13" in broke
     assert "tuned broke it" in broke
-    assert "tuned sql 0" in wins
-    assert "tuned sql 7" in wins
-    assert "tuned sql 8" not in wins
-    assert "tuned sql 9" not in wins
-    assert "base sql 0" in wins
-    assert "gold sql 0" in wins
+    assert "tuned sql 3" in wins
+    assert "tuned sql 9" in wins
+    assert "tuned sql 0" not in wins
+    assert "tuned sql 1<" not in wins
+    assert "base sql 3" in wins
+    assert "gold sql 3" in wins
     assert "both wrong" in failures
     assert "tuned sql 10" in failures
     assert "tuned sql 11" in failures
@@ -120,12 +120,13 @@ def test_sql_wraps_in_full_and_the_page_scrolls() -> None:
     assert "text-overflow" not in page
     assert "overflow: hidden" not in page
     assert "title=" not in page
-    assert "tuned sql 0" in unmarked(view(page, "en"))
+    assert "tuned sql " in unmarked(view(page, "en"))
 
 
 def test_text_from_the_data_is_escaped() -> None:
     base, tuned = fixtures()
-    tuned[0]["prediction"] = 'x" onmouseover="<b>'
+    for row in tuned:
+        row["prediction"] = 'x" onmouseover="<b>'
     page = build(base, tuned, QUESTIONS, {}, Options())
     assert "<script>" not in page
     assert "&lt;script&gt;" in page
@@ -380,8 +381,8 @@ def test_duplicate_gold_sql_and_duplicate_questions_are_shown_once() -> None:
     )
     ask = ["a", "bb", "ccc", "ccc"]
     page = build(base, tuned, ask, {}, Options())
-    assert shown(page, "en", "a")
-    assert not shown(page, "en", "bb")
+    assert not shown(page, "en", "a")
+    assert shown(page, "en", "bb")
     assert shown(page, "en", "ccc")
     assert page.count("<span>ccc</span>") == 1
 
@@ -430,6 +431,14 @@ def test_shape_ignores_aliases_and_quotes_but_not_tables_or_filters() -> None:
     assert shape("") == (frozenset(), frozenset())
 
 
+def test_a_double_quoted_name_after_from_or_join_is_a_table() -> None:
+    assert shape('SELECT a FROM "Foo" JOIN "Bar" ON x = 1') == ({"foo", "bar"}, {"x"})
+
+
+def test_every_name_subtype_counts_as_a_name_in_a_filter() -> None:
+    assert shape("SELECT a FROM t WHERE Date = 1") == ({"t"}, {"date"})
+
+
 def test_a_question_with_a_translation_slip_is_passed_over_when_others_exist() -> None:
     golds = [f"SELECT {i}" for i in range(9)]
     base, tuned = wins("en", golds, ["b"] * 9, ["u"] * 9)
@@ -447,6 +456,8 @@ def test_a_question_with_a_translation_slip_is_passed_over_when_others_exist() -
     ("question", "language", "expected"),
     [
         ("Was ist ?", "de", True),
+        ("mỗi quê hương có bao nhiêu giáo viên .", "vi", True),
+        ("a , b", "vi", True),
         ("Was ist \u201edog\u201c hier", "de", True),
         ("Combien \u00abdog\u00bb", "fr", True),
         ("\u63cf\u8ff0\u201ch\u201d\u7ae0\u8282", "zh", True),
@@ -540,9 +551,9 @@ def test_a_medium_question_comes_before_shorter_easy_ones() -> None:
     levels = ["easy"] * 8 + ["medium"]
     page = build(base, tuned, questions(9), {}, Options(hardness=levels))
     assert shown(page, "en", questions(9)[8])
-    assert not shown(page, "en", questions(9)[7])
+    assert not shown(page, "en", questions(9)[0])
     assert page.index(f"<span>{questions(9)[8]}</span>") < page.index(
-        f"<span>{questions(9)[0]}</span>"
+        f"<span>{questions(9)[4]}</span>"
     )
 
 
@@ -585,6 +596,7 @@ def test_an_alias_prefix_or_a_bracket_does_not_make_a_token_differ_from_gold() -
     )
     en = view(build(base, tuned, ["q"], {}, Options()), "en")
     assert "<mark>Airline" not in en
+    assert "<mark>c.Airline" not in en
     assert "<mark>(" not in en
     assert "<mark>)" not in en
     assert "<mark>d</mark>" in en
@@ -596,8 +608,8 @@ def test_at_most_one_card_per_database_in_a_view() -> None:
     page = build(
         base, tuned, questions(3), {}, Options(databases=["one", "one", "two"])
     )
-    assert shown(page, "en", questions(3)[0])
-    assert not shown(page, "en", questions(3)[1])
+    assert not shown(page, "en", questions(3)[0])
+    assert shown(page, "en", questions(3)[1])
     assert shown(page, "en", questions(3)[2])
 
 
@@ -610,7 +622,7 @@ def test_the_terms_name_the_gold_and_the_question_source_of_each_language() -> N
     assert "Base: Qwen3.5-4B before tuning. Tuned: SQLinguist-4B." in page
     assert " MultiSpider (human post-edited) for German." in page
     assert (
-        " Spider-pt (machine translation plus manual revision) for Portuguese." in page
+        " spider-pt (machine translation plus manual revision) for Portuguese." in page
     )
     assert " Our own machine translation for Italian." in page
 
@@ -622,8 +634,16 @@ def test_the_overview_heading_row_says_how_many_questions_each() -> None:
 
 def test_the_heading_row_cells_use_the_same_narrow_layout_as_the_data_cells() -> None:
     overview = view(build(*fixtures(), QUESTIONS, {}, Options()), "overview")
-    assert '<div class="head plot">change in points, axis' in overview
-    assert '<div class="head change">change in points (95% interval)' in overview
+    head, _, data = overview.partition('<div class="row">')
+    order = {"plot", "change"}
+
+    def classes(html: str, pattern: str) -> list[str]:
+        found = re.findall(pattern, html)
+        return [next((w for w in c.split() if w in order), "") for c in found]
+
+    heads = classes(head, r'<div class="head ?([^"]*)">')
+    cells = classes(data.split('<div class="row">')[0], r'<div(?: class="([^"]*)")?>')
+    assert heads == cells == ["", "plot", "", "change"]
 
 
 def test_the_legend_explains_blue_grey_and_red() -> None:
