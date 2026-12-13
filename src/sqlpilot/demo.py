@@ -164,6 +164,7 @@ body:has(.view:not(#overview):target) nav a[href="#overview"] {
 }
 .row.head { font-weight: 700; border-top: 0; }
 .plot { position: relative; height: 1.6rem; }
+.head.plot { height: auto; }
 .plot i { position: absolute; }
 .plot .zero { top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #444; }
 .plot .whisker { top: 50%; height: 3px; margin-top: -1.5px; }
@@ -324,12 +325,12 @@ def _overview(differences: Sequence[Difference], machine_made: Sequence[str]) ->
     questions = {d.questions for d in differences}
     each = f", {questions.pop()} questions each" if len(questions) == 1 else ""
     head = "".join(
-        f'<div class="head">{name}</div>'
-        for name in (
-            "language",
-            f"change in points, axis {axis[0]:+d} to {axis[1]:+d}",
-            "accuracy, base to tuned",
-            f"change in points (95% interval){each}",
+        f'<div class="head {kind}">{name}</div>'
+        for kind, name in (
+            ("", "language"),
+            ("plot", f"change in points, axis {axis[0]:+d} to {axis[1]:+d}"),
+            ("", "accuracy, base to tuned"),
+            ("change", f"change in points (95% interval){each}"),
         )
     )
     rows = "".join(_row(d, machine_made, axis) for d in differences)

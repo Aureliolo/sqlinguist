@@ -620,10 +620,10 @@ def test_the_overview_heading_row_says_how_many_questions_each() -> None:
     assert "change in points (95% interval), 14 questions each" in overview
 
 
-def test_the_heading_row_stays_visible_on_a_narrow_screen() -> None:
-    assert ".row.head { display: none" not in build(
-        *fixtures(), QUESTIONS, {}, Options()
-    )
+def test_the_heading_row_cells_use_the_same_narrow_layout_as_the_data_cells() -> None:
+    overview = view(build(*fixtures(), QUESTIONS, {}, Options()), "overview")
+    assert '<div class="head plot">change in points, axis' in overview
+    assert '<div class="head change">change in points (95% interval)' in overview
 
 
 def test_the_legend_explains_blue_grey_and_red() -> None:
