@@ -147,6 +147,18 @@ def test_usage_carries_the_pilot_prompt_text(tmp_path: Path) -> None:
     assert 'AutoTokenizer.from_pretrained("Qwen/Qwen3.5-4B")' in adapter
 
 
+def test_the_card_says_when_base_and_tuned_were_prompted_differently(
+    tmp_path: Path,
+) -> None:
+    assert "prompted in a different format" not in _run(tmp_path, {})
+    assert "prompted in a different format" not in _run(
+        tmp_path, {}, ("train_db",), "--single-turn", "--base-single-turn"
+    )
+    assert "prompted in a different format" in _run(
+        tmp_path, {}, ("train_db",), "--single-turn"
+    )
+
+
 @pytest.mark.parametrize("extra", [(), ("--adapter",), ("--single-turn",)])
 def test_the_usage_snippet_compiles(tmp_path: Path, extra: tuple[str, ...]) -> None:
     card = _run(tmp_path, {}, ("train_db",), *extra)

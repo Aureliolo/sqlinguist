@@ -2,7 +2,7 @@
 
 Usage: sqlpilot-card BASE_JSONL TUNED_JSONL --dev-json DEV_EN --training TRAINING_JSON
        --hf-dataset ID --license ID --out DIR [--machine-made it,hi] [--adapter]
-       [--single-turn]
+       [--single-turn] [--base-single-turn]
 TRAINING_JSON is a dict. The keys method, rank, alpha, epochs, learning_rate, rows
 and platform are printed when present. The key train_file is required: it names a
 JSONL file of training rows with a db_id each, relative to TRAINING_JSON's folder,
@@ -47,6 +47,11 @@ SCORING = (
     " predicted SQL is executed on the Spider databases and its result is compared"
     " with the result of the gold SQL. Changes are tuned minus base, with a paired"
     " bootstrap 95% interval over the questions both models answered."
+)
+PROMPT_DIFFERS = (
+    "The base and tuned models were each prompted in a different format (the system"
+    " text in its own turn or inside the user turn), so a change mixes the effect of"
+    " tuning with the effect of that format."
 )
 SINGLE_TURN_NOTE = (
     "The system text goes inside the user turn. The user turn is the system text,"
@@ -316,6 +321,7 @@ class CardOptions:
     disjoint: str
     adapter: bool = False
     single_turn: bool = False
+    base_single_turn: bool = False
 
 
 def build_card(
@@ -388,6 +394,7 @@ def build_card(
         "## Results",
         "",
         SCORING,
+        *([PROMPT_DIFFERS] if options.base_single_turn != options.single_turn else []),
         "",
         *_table(header, result_rows(human)),
         "",
@@ -454,6 +461,11 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="the scored runs put the system text in the user turn",
     )
+    _ = parser.add_argument(
+        "--base-single-turn",
+        action="store_true",
+        help="the base run put the system text in the user turn",
+    )
     args = parser.parse_args(argv)
     training = json.loads(args.training.read_text(encoding="utf-8"))
     base, tuned, labels = (
@@ -474,6 +486,7 @@ def main(argv: list[str] | None = None) -> None:
             _disjoint(args.dev_json, training, args.training.parent),
             adapter=args.adapter,
             single_turn=args.single_turn,
+            base_single_turn=args.base_single_turn,
         ),
     )
     from sqlpilot.charts import write_charts  # ruff: ignore[import-outside-top-level] - matplotlib is an optional group
