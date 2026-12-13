@@ -313,7 +313,7 @@ def _usage(options: CardOptions, training: dict[str, Any]) -> list[str]:
     template = build_prompt("{schema}", "{question}")
     load_lines = (
         [
-            "model = AutoModelForCausalLM.from_pretrained(",
+            "model = AutoModelForImageTextToText.from_pretrained(",
             f'    "{MODEL_ID}", dtype=torch.float16, device_map="auto"',
             ")",
             f'model = PeftModel.from_pretrained(model, "{model_id}")',
@@ -347,7 +347,11 @@ def _usage(options: CardOptions, training: dict[str, Any]) -> list[str]:
         "",
         "import torch",
         *(["from peft import PeftModel"] if adapter else []),
-        "from transformers import AutoModelForCausalLM, AutoTokenizer",
+        (
+            "from transformers import AutoModelForImageTextToText, AutoTokenizer"
+            if adapter
+            else "from transformers import AutoModelForCausalLM, AutoTokenizer"
+        ),
         "",
         f'SYSTEM_PROMPT = """{SYSTEM_PROMPT}"""',
         f"USER_TEMPLATE = {template!r}",
@@ -393,9 +397,11 @@ def _adapter_only(options: CardOptions) -> list[str]:
         "",
         "```python",
         "from peft import PeftModel",
-        "from transformers import AutoModelForCausalLM",
+        "from transformers import AutoModelForImageTextToText",
         "",
-        f'model = AutoModelForCausalLM.from_pretrained("{MODEL_ID}", dtype="auto")',
+        "model = AutoModelForImageTextToText.from_pretrained(",
+        f'    "{MODEL_ID}", dtype="auto"',
+        ")",
         f'model = PeftModel.from_pretrained(model, "{options.model_id}",',
         f'                                  subfolder="{options.adapter_subfolder}")',
         "```",
@@ -504,32 +510,50 @@ def _limitations(
     ]
 
 
+USER = "YOUR_KAGGLE_USER"
+
+
 def _reproduce(languages: list[str], options: CardOptions) -> list[str]:
     model = "/kaggle/input/tuned"
     if options.adapter_subfolder:
         model += f"/{options.adapter_subfolder}"
+    tuned_name = model.rsplit("/", 1)[1]
     extras = [
         f"--extra {x}=/kaggle/input/ours/dev_{x}.jsonl"
         for x in languages
         if x in options.machine_made
     ]
-    push = [
-        "uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOU/tuned",
+    datasets = [
+        f"--dataset {USER}/tuned",
+        *([f"--dataset {USER}/ours"] if extras else []),
+    ]
+    base = f"uv run pilot-kaggle push --user {USER} --slug sqlpilot-base"
+    tuned = " ".join([
+        f"uv run pilot-kaggle push --user {USER} --slug sqlpilot-tuned",
+        *datasets,
         f"--model {model}",
         *(["--single-turn"] if options.single_turn else []),
         *extras,
-    ]
+    ])
+    intro = " ".join([
+        "From a checkout of the code repository.",
+        f"`{USER}/tuned` is a Kaggle dataset holding this model's files.",
+        *([f"`{USER}/ours` holds the machine-made dev files."] if extras else []),
+        "`dev_en.json` is MultiSpider's English dev file.",
+    ])
     return [
         "## Reproduce",
         "",
-        "From a checkout of the code repository:",
+        intro,
         "",
         "```",
-        " ".join(push),
-        "uv run pilot-kaggle pull --user YOUR_KAGGLE_USER --out out",
+        base,
+        tuned,
+        f"uv run pilot-kaggle pull --user {USER} --slug sqlpilot-base --out out",
+        f"uv run pilot-kaggle pull --user {USER} --slug sqlpilot-tuned --out out",
         (
             "uv run pilot-summary --compare out/predictions-base.jsonl"
-            " out/predictions-tuned.jsonl --by-hardness dev_en.json"
+            f" out/predictions-{tuned_name}.jsonl --by-hardness dev_en.json"
         ),
         "```",
         "",

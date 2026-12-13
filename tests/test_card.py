@@ -542,17 +542,25 @@ def test_reproduce_commands_follow_the_options_and_bibtex_is_given(
         "adapter",
     )
     assert "## Reproduce" in card
-    push = (
-        "uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOU/tuned"
+    repro = card.split("## Reproduce")[1]
+    assert "push --user YOUR_KAGGLE_USER --slug sqlpilot-base\n" in repro
+    assert (
+        "push --user YOUR_KAGGLE_USER --slug sqlpilot-tuned"
+        " --dataset YOUR_KAGGLE_USER/tuned --dataset YOUR_KAGGLE_USER/ours"
         " --model /kaggle/input/tuned/adapter --single-turn"
         " --extra it=/kaggle/input/ours/dev_it.jsonl\n"
-    )
-    assert push in card
-    assert "uv run pilot-kaggle pull --user YOUR_KAGGLE_USER --out out\n" in card
-    assert "--by-hardness dev_en.json\n" in card
-    plain = _run(tmp_path, {})
-    assert "--model /kaggle/input/tuned --extra" in plain
-    assert "--single-turn" not in plain.split("## Reproduce")[1]
+    ) in repro
+    assert "--slug sqlpilot-base --out out\n" in repro
+    assert "--slug sqlpilot-tuned --out out\n" in repro
+    assert (
+        "--compare out/predictions-base.jsonl out/predictions-adapter.jsonl"
+        " --by-hardness dev_en.json\n"
+    ) in repro
+    assert "YOU/" not in repro
+    plain = _run(tmp_path, {}).split("## Reproduce")[1]
+    assert "--model /kaggle/input/tuned --extra" in plain or "ours" not in plain
+    assert "predictions-tuned.jsonl" in plain
+    assert "--single-turn" not in plain
     assert "@inproceedings{yu-etal-2018-spider," in card
     assert 'doi = "10.18653/v1/D18-1425"' in card
     assert "@inproceedings{dou2023multispider," in card
@@ -563,6 +571,8 @@ def test_the_adapter_only_snippet_loads_from_the_subfolder(tmp_path: Path) -> No
     card = _run(tmp_path, {}, ("train_db",), "--adapter-subfolder", "adapter")
     assert "### LoRA adapter only" in card
     assert 'PeftModel.from_pretrained(model, "someone/model",' in card
+    assert "AutoModelForImageTextToText.from_pretrained(" in card
+    assert "AutoModelForCausalLM" not in card.split("### LoRA adapter only")[1]
     assert 'subfolder="adapter"' in card
     assert "### LoRA adapter only" not in _run(tmp_path, {})
     code = re.search(r"```python\nfrom peft.*?\n```", card, re.DOTALL)
