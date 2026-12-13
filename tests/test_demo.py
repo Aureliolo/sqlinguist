@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sqlpilot.demo import build, main
+from sqlpilot.demo import Options, build, main, shape, slip
 from sqlpilot.summary import compare
 
 if TYPE_CHECKING:
@@ -50,49 +50,58 @@ def view(page: str, n: str) -> str:
     return str(match.group(1))
 
 
+def unmarked(html: str) -> str:
+    return html.replace("<mark>", "").replace("</mark>", "")
+
+
 def test_nav_links_each_view_by_hash_and_opens_it_by_target_without_script() -> None:
-    page = build(*fixtures(), QUESTIONS, {}, ("it",))
+    page = build(*fixtures(), QUESTIONS, {}, Options(("it",)))
     assert len(re.findall(r'<section class="view"', page)) == 3
     for name in ("overview", "en", "it"):
         assert f'<a href="#{name}">' in page
     assert '<a href="#it">Italian (machine-translated)</a>' in page
     assert '<a href="#en">English</a>' in page
     assert ".view:target { display: block; }" in page
-    assert ".view:target ~ #overview { display: none; }" in page
-    assert "#it:target ~ nav" in page
+    assert "body:has(.view:not(#overview):target) #overview" in page
+    assert "body:has(#it:target) nav" in page
     assert "<script" not in page
     assert 'type="radio"' not in page
 
 
 def test_header_says_what_the_page_is() -> None:
-    page = build(*fixtures(), QUESTIONS, {}, ())
-    assert "tuned to write SQL from questions in 2 languages" in page
-    assert "<h1>SQL from questions in 2 languages</h1>" in page
+    page = build(*fixtures(), QUESTIONS, {}, Options())
+    assert (
+        "SQLinguist-4B is Qwen3.5-4B tuned to write SQL from questions in 2 lang"
+        in page
+    )
+    assert "<h1>SQLinguist-4B against its base, Qwen3.5-4B</h1>" in page
     assert "Spider databases" in page
 
 
 def test_overview_shows_accuracy_bars_and_the_paired_change_per_language() -> None:
     base, tuned = fixtures()
-    overview = view(build(base, tuned, QUESTIONS, {}, ("it",)), "overview")
+    overview = view(build(base, tuned, QUESTIONS, {}, Options(("it",))), "overview")
     difference = compare(base, tuned)[0]
     low, high = difference.interval
     assert "English" in overview
     assert "Italian (machine-translated)" in overview
-    assert 'class="bar base" style="width:14.3%"' in overview
-    assert 'class="bar tuned" style="width:78.6%"' in overview
+    assert 'class="dot gain"' in overview
+    assert 'class="zero"' in overview
+    assert "above zero" in overview
     assert "14.3% to 78.6%" in overview
     assert f"{100 * difference.difference:+.1f} points" in overview
     assert f"({100 * low:+.1f} to {100 * high:+.1f})" in overview
 
 
-def test_examples_are_the_eight_shortest_wins_and_two_shortest_failures() -> None:
-    en = view(build(*fixtures(), QUESTIONS, {}, ()), "en")
+def test_examples_are_eight_wins_one_regression_and_two_failures() -> None:
+    en = unmarked(view(build(*fixtures(), QUESTIONS, {}, Options()), "en"))
     assert en.count('class="ex"') == 8
     assert en.count('class="ex fail"') == 2
-    wins, failures = (
-        en.split('class="ex fail"', 1)[0],
-        en.split('class="ex fail"', 1)[1],
-    )
+    assert en.count('class="ex broke"') == 1
+    wins, rest = en.split('class="ex broke"', 1)
+    broke, failures = rest.split('class="ex fail"', 1)
+    assert "tuned sql 13" in broke
+    assert "tuned broke it" in broke
     assert "tuned sql 0" in wins
     assert "tuned sql 7" in wins
     assert "tuned sql 8" not in wins
@@ -105,17 +114,19 @@ def test_examples_are_the_eight_shortest_wins_and_two_shortest_failures() -> Non
     assert "tuned sql 13" not in failures
 
 
-def test_long_text_is_clipped_with_the_full_text_in_a_title() -> None:
-    page = build(*fixtures(), QUESTIONS, {}, ())
-    assert 'title="tuned sql 0"' in page
-    assert "text-overflow: ellipsis" in page
-    assert "overflow: hidden" in page
+def test_sql_wraps_in_full_and_the_page_scrolls() -> None:
+    page = build(*fixtures(), QUESTIONS, {}, Options())
+    assert "white-space: pre-wrap" in page
+    assert "text-overflow" not in page
+    assert "overflow: hidden" not in page
+    assert "title=" not in page
+    assert "tuned sql 0" in unmarked(view(page, "en"))
 
 
 def test_text_from_the_data_is_escaped() -> None:
     base, tuned = fixtures()
     tuned[0]["prediction"] = 'x" onmouseover="<b>'
-    page = build(base, tuned, QUESTIONS, {}, ())
+    page = build(base, tuned, QUESTIONS, {}, Options())
     assert "<script>" not in page
     assert "&lt;script&gt;" in page
     assert "<b>" not in page.replace("<b>question", "").replace("<b>gold", "").replace(
@@ -125,7 +136,7 @@ def test_text_from_the_data_is_escaped() -> None:
 
 def test_a_question_id_without_a_question_is_an_error() -> None:
     with pytest.raises(ValueError, match="no question"):
-        _ = build(*fixtures(), QUESTIONS[:5], {}, ())
+        _ = build(*fixtures(), QUESTIONS[:5], {}, Options())
 
 
 def test_main_writes_a_page(tmp_path: Path) -> None:
@@ -158,7 +169,8 @@ def test_main_writes_a_page(tmp_path: Path) -> None:
     assert "Italian (machine-translated)" in page
     assert "http" not in page
     assert "domanda 0" in view(page, "it")
-    assert "question" not in view(page, "it").replace("<b>question</b>", "")
+    cards = view(page, "it").split('<div class="grid">')[1]
+    assert "question" not in cards.replace("<b>question</b>", "")
 
 
 def test_main_reads_a_released_jsonl_extra_file(tmp_path: Path) -> None:
@@ -191,11 +203,11 @@ def test_main_reads_a_released_jsonl_extra_file(tmp_path: Path) -> None:
 
 
 def test_the_narrow_layout_starts_before_the_overview_columns_are_cut() -> None:
-    assert "@media (max-width: 760px)" in build(*fixtures(), QUESTIONS, {}, ())
+    assert "@media (max-width: 900px)" in build(*fixtures(), QUESTIONS, {}, Options())
 
 
 def test_the_page_says_machine_translated_not_machine_made() -> None:
-    page = build(*fixtures(), QUESTIONS, {}, ("it",))
+    page = build(*fixtures(), QUESTIONS, {}, Options(("it",)))
     assert "machine-translated" in page
     assert "machine-made" not in page
 
@@ -254,7 +266,7 @@ def test_a_language_view_shows_that_language_and_marks_an_english_fallback() -> 
     tuned = preds("en", [True] * 3, "tuned") + preds("de", [True] * 3, "tuned")
     english = ["how many", "list names", "show ages"]
     german = ["wie viele", "Namen auflisten"]
-    page = build(base, tuned, english, {"de": german}, ())
+    page = build(base, tuned, english, {"de": german}, Options())
     de = view(page, "de")
     assert "wie viele" in de
     assert "Namen auflisten" in de
@@ -267,7 +279,7 @@ def test_a_language_view_shows_that_language_and_marks_an_english_fallback() -> 
 def test_the_header_counts_the_languages_in_the_data() -> None:
     base = preds("en", [False], "base")
     tuned = preds("en", [True], "tuned")
-    assert "in 1 language," in build(base, tuned, ["q"], {}, ())
+    assert "in 1 language," in build(base, tuned, ["q"], {}, Options())
 
 
 @pytest.mark.parametrize(
@@ -276,25 +288,247 @@ def test_the_header_counts_the_languages_in_the_data() -> None:
 def test_a_language_that_is_not_a_plain_code_is_rejected(code: str) -> None:
     base, tuned = preds(code, [False], "base"), preds(code, [True], "tuned")
     with pytest.raises(ValueError, match="plain code"):
-        _ = build(base, tuned, ["q"], {}, ())
+        _ = build(base, tuned, ["q"], {}, Options())
 
 
 def test_plain_codes_are_accepted() -> None:
     for code in ("de", "pt", "zh-TW"):
         base, tuned = preds(code, [False], "base"), preds(code, [True], "tuned")
-        assert f'id="{code}"' in build(base, tuned, ["q"], {}, ())
+        assert f'id="{code}"' in build(base, tuned, ["q"], {}, Options())
 
 
-def test_the_views_come_before_the_overview_and_the_nav_for_the_sibling_selectors() -> (
-    None
-):
-    page = build(*fixtures(), QUESTIONS, {}, ())
+def test_the_nav_and_overview_come_first_in_the_markup() -> None:
+    page = build(*fixtures(), QUESTIONS, {}, Options())
     order = [
         page.index(x)
         for x in (
-            '<section class="view" id="en"',
-            '<section class="view" id="overview"',
             "<nav>",
+            '<section class="view" id="overview"',
+            '<section class="view" id="en"',
         )
     ]
     assert order == sorted(order)
+
+
+def sql_row(i: int, language: str, *, ok: bool, sql: str, gold: str) -> Prediction:
+    return {
+        "id": i,
+        "language": language,
+        "prediction": sql,
+        "gold": gold,
+        "correct": ok,
+        "seconds": 1.0,
+    }
+
+
+def wins(
+    language: str, golds: list[str], base_sql: list[str], tuned_sql: list[str]
+) -> tuple[list[Prediction], list[Prediction]]:
+    rows = list(enumerate(zip(golds, base_sql, tuned_sql, strict=True)))
+    return (
+        [sql_row(i, language, ok=False, sql=b, gold=g) for i, (g, b, _) in rows],
+        [sql_row(i, language, ok=True, sql=u, gold=g) for i, (g, _, u) in rows],
+    )
+
+
+def questions(count: int) -> list[str]:
+    return [f"ask{'x' * i}" for i in range(count)]
+
+
+def shown(page: str, language: str, question: str) -> bool:
+    return f"<span>{question}</span>" in view(page, language)
+
+
+def test_names_and_links_come_from_the_options() -> None:
+    options = Options(
+        base_name="B-1", tuned_name="T<2>", model_url="https://m.example/x"
+    )
+    page = build(*fixtures(), QUESTIONS, {}, options)
+    assert "<h1>T&lt;2&gt; against its base, B-1</h1>" in page
+    assert "<title>T&lt;2&gt; against its base, B-1</title>" in page
+    assert '<a href="https://m.example/x">Model</a>' in page
+    assert "Code</a>" not in page
+
+
+def test_the_takeaway_names_the_languages_above_zero_and_those_within_noise() -> None:
+    base = [sql_row(i, "en", ok=i % 2 == 0, sql="a", gold="a") for i in range(20)]
+    tuned = [sql_row(i, "en", ok=i % 2 == 1, sql="a", gold="a") for i in range(20)]
+    base += [sql_row(i, "de", ok=False, sql="a", gold="a") for i in range(20)]
+    tuned += [sql_row(i, "de", ok=True, sql="a", gold="a") for i in range(20)]
+    page = build(base, tuned, questions(20), {}, Options())
+    assert (
+        "<strong>Tuning adds 100.0 points of accuracy in German."
+        " The change is within noise in English.</strong>"
+    ) in page
+    assert 'class="change noise"' in view(page, "overview")
+    assert 'class="change gain"' in view(page, "overview")
+
+
+def test_a_language_below_zero_is_called_out() -> None:
+    base = preds("en", [True] * 20, "base")
+    tuned = preds("en", [False] * 20, "tuned")
+    page = build(base, tuned, questions(20), {}, Options())
+    assert "Tuning lowers accuracy in English." in page
+
+
+def test_duplicate_gold_sql_and_duplicate_questions_are_shown_once() -> None:
+    base, tuned = wins(
+        "en",
+        ["SELECT 1", "select  1", "SELECT 2", "SELECT 3"],
+        ["b"] * 4,
+        ["u"] * 4,
+    )
+    ask = ["a", "bb", "ccc", "ccc"]
+    page = build(base, tuned, ask, {}, Options())
+    assert shown(page, "en", "a")
+    assert not shown(page, "en", "bb")
+    assert shown(page, "en", "ccc")
+    assert page.count("<span>ccc</span>") == 1
+
+
+def test_a_glued_quote_glitch_in_either_prediction_drops_the_example() -> None:
+    base, tuned = wins(
+        "en",
+        [f"SELECT {i}" for i in range(3)],
+        ['SELECT pp"People_ID" = p"People_ID"', "b", "b"],
+        ["u", 'SELECT x"Name"', "u"],
+    )
+    page = build(base, tuned, questions(3), {}, Options())
+    assert not shown(page, "en", questions(3)[0])
+    assert not shown(page, "en", questions(3)[1])
+    assert shown(page, "en", questions(3)[2])
+
+
+def test_wins_with_the_same_tables_and_filters_as_gold_come_first() -> None:
+    gold = [
+        "SELECT a FROM t1 AS x WHERE x.c = 1 LIMIT #".replace("#", str(i))
+        for i in range(9)
+    ]
+    same = [g.replace("t1 AS x WHERE x.", "t1 WHERE ") for g in gold[1:]]
+    base, tuned = wins("en", gold, ["b"] * 9, ["SELECT a FROM t2 WHERE c = 1", *same])
+    page = build(base, tuned, questions(9), {}, Options())
+    assert not shown(page, "en", questions(9)[0])
+    assert all(shown(page, "en", q) for q in questions(9)[1:])
+
+
+def test_other_wins_fill_in_when_too_few_match_gold() -> None:
+    gold = ["SELECT a FROM t1 LIMIT 1", "SELECT a FROM t1 LIMIT 2"]
+    base, tuned = wins("en", gold, ["b", "b"], ["SELECT a FROM t2", gold[1]])
+    page = build(base, tuned, questions(2), {}, Options())
+    assert all(shown(page, "en", q) for q in questions(2))
+
+
+def test_shape_ignores_aliases_and_quotes_but_not_tables_or_filters() -> None:
+    aliased = (
+        'SELECT T1.a FROM Foo AS T1 JOIN "Bar" AS T2 ON T1.id = T2.fid WHERE T2.c = 1'
+    )
+    plain = "select a from foo join `bar` on foo.id = bar.fid where c = 1"
+    assert shape(aliased) == shape(plain)
+    assert shape(aliased) == ({"foo", "bar"}, {"id", "fid", "c"})
+    assert shape(plain) != shape(plain.replace("foo join", "baz join"))
+    assert shape(plain) != shape(plain.replace("c = 1", "d = 1"))
+    assert shape("") == (frozenset(), frozenset())
+
+
+def test_a_question_with_a_translation_slip_is_passed_over_when_others_exist() -> None:
+    golds = [f"SELECT {i}" for i in range(9)]
+    base, tuned = wins("en", golds, ["b"] * 9, ["u"] * 9)
+    base_de, tuned_de = wins("de", golds, ["b"] * 9, ["u"] * 9)
+    german = ["Was ist ?", *(f"Frage {'x' * i}" for i in range(1, 9))]
+    page = build(
+        base + base_de, tuned + tuned_de, questions(9), {"de": german}, Options()
+    )
+    assert not shown(page, "de", german[0])
+    assert shown(page, "de", german[1])
+    assert shown(page, "en", questions(9)[0])
+
+
+@pytest.mark.parametrize(
+    ("question", "language", "expected"),
+    [
+        ("Was ist ?", "de", True),
+        ("Was ist \u201edog\u201c hier", "de", True),
+        ("Combien \u00abdog\u00bb", "fr", True),
+        ("\u63cf\u8ff0\u201ch\u201d\u7ae0\u8282", "zh", True),
+        ("What is \u201cdog\u201d?", "en", False),
+        ("Qu\u00e9 es \u201cdog\u201d", "es", False),
+        ("Was ist ein Hund?", "de", False),
+    ],
+)
+def test_translation_slips_are_a_space_before_a_question_mark_or_a_quoted_latin_word(
+    question: str, language: str, *, expected: bool
+) -> None:
+    assert slip(question, language) is expected
+
+
+def test_each_language_view_counts_fixed_broken_and_both_wrong() -> None:
+    en = view(build(*fixtures(), QUESTIONS, {}, Options()), "en")
+    assert "Of 14 questions, tuning fixed 10 (tuned right, base wrong)" in en
+    assert "broke 1 (base right, tuned wrong). Both wrong: 2." in en
+
+
+def test_failures_prefer_a_tuned_query_on_the_same_tables_as_gold() -> None:
+    golds = ["SELECT a FROM t", "SELECT a FROM t", "SELECT a FROM t"]
+    sqls = ["SELECT a FROM u", "SELECT b FROM u", "SELECT b FROM t"]
+    rows = [
+        sql_row(i, "en", ok=False, sql=s, gold=g)
+        for i, (g, s) in enumerate(zip(golds, sqls, strict=True))
+    ]
+    page = build(rows, list(rows), ["aa", "bb", "cccc"], {}, Options())
+    first = unmarked(view(page, "en")).split('class="ex fail"', 1)[1]
+    assert "SELECT b FROM t" in first.split('class="ex fail"')[0]
+
+
+def test_the_tag_sits_on_its_own_line_above_the_question() -> None:
+    page = build(*fixtures(), QUESTIONS, {}, Options())
+    assert '<div class="ex fail"><span class="tag">both wrong</span>' in page
+    assert ".tag { display: block" in page
+
+
+def test_words_that_differ_from_gold_are_marked_in_the_sql() -> None:
+    base, tuned = wins(
+        "en", ["SELECT a FROM t"], ["SELECT x FROM t"], ["SELECT a FROM t"]
+    )
+    en = view(build(base, tuned, ["q"], {}, Options()), "en")
+    assert "<mark>x</mark>" in en
+    assert "<mark>SELECT" not in en
+    assert "<mark>a</mark>" not in en
+
+
+def test_main_takes_names_and_links(tmp_path: Path) -> None:
+    base, tuned = fixtures()
+    for name, rows in (("base", base), ("tuned", tuned)):
+        _ = (tmp_path / f"{name}.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows), encoding="utf-8"
+        )
+    dev = tmp_path / "dev.json"
+    _ = dev.write_text(
+        json.dumps([{"question": q} for q in QUESTIONS]), encoding="utf-8"
+    )
+    italian = tmp_path / "dev_it.jsonl"
+    _ = italian.write_text(
+        "\n".join(json.dumps({"question": f"domanda {i}"}) for i in range(14)),
+        encoding="utf-8",
+    )
+    main([
+        str(tmp_path / "base.jsonl"),
+        str(tmp_path / "tuned.jsonl"),
+        "--dev-json",
+        str(dev),
+        "--out",
+        str(tmp_path / "out"),
+        "--extra",
+        f"it={italian}",
+        "--base-name",
+        "Base-X",
+        "--tuned-name",
+        "Tuned-Y",
+        "--model-url",
+        "https://m.example/model",
+        "--code-url",
+        "https://c.example/code",
+    ])
+    page = (tmp_path / "out" / "index.html").read_text(encoding="utf-8")
+    assert "<h1>Tuned-Y against its base, Base-X</h1>" in page
+    assert '<a href="https://m.example/model">Model</a>' in page
+    assert '<a href="https://c.example/code">Code</a>' in page
