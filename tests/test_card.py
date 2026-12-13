@@ -9,6 +9,7 @@ from sqlpilot.card import main
 from sqlpilot.pilot import SYSTEM_PROMPT, build_prompt
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 EASY = {
@@ -45,7 +46,7 @@ def _predictions(path: Path, every: int) -> Path:
 def _run(
     tmp_path: Path,
     training: dict[str, object],
-    train_dbs: list[str] | None = None,
+    train_dbs: Sequence[str] | None = ("train_db",),
     *extra: str,
 ) -> str:
     dev = tmp_path / "dev.json"
@@ -97,7 +98,7 @@ def test_front_matter_for_a_full_model_and_for_an_adapter(tmp_path: Path) -> Non
     assert "pipeline_tag: text-generation" in head
     assert "- en\n- de\n- it\n" in head
     assert "value: 50.0" in head
-    adapter = _run(tmp_path, {}, None, "--adapter").split("---")[1]
+    adapter = _run(tmp_path, {}, ("train_db",), "--adapter").split("---")[1]
     assert "library_name: peft" in adapter
     assert "- lora" in adapter
 
@@ -129,17 +130,28 @@ def test_usage_carries_the_pilot_prompt_text(tmp_path: Path) -> None:
     assert '"someone/model", dtype=torch.float16' in card
     assert "THIS_REPOSITORY" not in card
     assert "PeftModel" not in card
-    adapter = _run(tmp_path, {}, None, "--adapter")
+    adapter = _run(tmp_path, {}, ("train_db",), "--adapter")
     assert 'PeftModel.from_pretrained(model, "someone/model")' in adapter
 
 
-@pytest.mark.parametrize(
-    ("train_dbs", "stated"),
-    [(None, False), (["train_db"], True), (["dev_db"], False), ([], False)],
-)
-def test_no_shared_database_is_stated_only_when_checked(
-    tmp_path: Path, train_dbs: list[str] | None, *, stated: bool
-) -> None:
-    card = _run(tmp_path, {}, train_dbs)
-    assert ("appears in the training rows" in card) is stated
+def test_the_card_states_that_no_database_is_shared(tmp_path: Path) -> None:
+    card = _run(tmp_path, {})
+    assert "appears in the training rows" in card
     assert "Spider only, with SQLite databases only" in card
+
+
+@pytest.mark.parametrize(
+    ("train_dbs", "message"),
+    [
+        (None, "needs train_file"),
+        (["dev_db"], "share databases: dev_db"),
+        (["train_db", "dev_db"], "share databases: dev_db"),
+        ([], "no training rows"),
+    ],
+)
+def test_the_card_is_refused_without_a_clean_contamination_check(
+    tmp_path: Path, train_dbs: list[str] | None, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        _ = _run(tmp_path, {}, train_dbs)
+    assert not (tmp_path / "card" / "README.md").exists()

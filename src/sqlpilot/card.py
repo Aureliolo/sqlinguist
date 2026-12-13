@@ -3,8 +3,9 @@
 Usage: sqlpilot-card BASE_JSONL TUNED_JSONL --dev-json DEV_EN --training TRAINING_JSON
        --hf-dataset ID --license ID --out DIR [--machine-made it,hi] [--adapter]
 TRAINING_JSON is a dict. The keys method, rank, alpha, epochs, learning_rate, rows
-and platform are printed when present. The optional key train_file names a JSONL
-file of training rows with a db_id each, used to check them against the dev databases.
+and platform are printed when present. The key train_file is required: it names a JSONL
+file of training rows with a db_id each, checked against the dev databases. The card
+is refused when the rows are empty or share a database with dev.
 """
 
 import argparse
@@ -178,10 +179,11 @@ def _training(training: dict[str, Any]) -> list[str]:
     ]
 
 
-def _disjoint(dev_json: Path, training: dict[str, Any]) -> str | None:
-    """Return the sentence for the no-shared-database check, or None unless it holds."""
+def _disjoint(dev_json: Path, training: dict[str, Any]) -> str:
+    """Return the no-shared-database sentence, or raise when the check cannot pass."""
     if "train_file" not in training:
-        return None
+        msg = "training JSON needs train_file for the contamination check"
+        raise ValueError(msg)
     path = Path(training["train_file"])
     train = {
         json.loads(line)["db_id"]
@@ -189,8 +191,13 @@ def _disjoint(dev_json: Path, training: dict[str, Any]) -> str | None:
         if line.strip()
     }
     dev = db_ids_of(dev_json)
-    if not train or train & dev:
-        return None
+    if not train:
+        msg = f"no training rows in {path}"
+        raise ValueError(msg)
+    if train & dev:
+        shared_ids = ", ".join(sorted(train & dev))
+        msg = f"train and dev sets share databases: {shared_ids}"
+        raise ValueError(msg)
     return (
         f"None of the {len(dev)} dev databases appears in the training rows"
         f" ({len(train)} training databases, checked when this card was written)."
@@ -198,12 +205,10 @@ def _disjoint(dev_json: Path, training: dict[str, Any]) -> str | None:
 
 
 def _limitations(
-    languages: list[str], machine_made: tuple[str, ...], disjoint: str | None
+    languages: list[str], machine_made: tuple[str, ...], disjoint: str
 ) -> list[str]:
     machine = [x for x in languages if x in machine_made]
-    lines = ["## Limitations and contamination", ""]
-    if disjoint is not None:
-        lines += [disjoint, ""]
+    lines = ["## Limitations and contamination", "", disjoint, ""]
     if machine:
         lines += [
             (
@@ -230,7 +235,7 @@ class CardOptions:
     hf_dataset: str
     licence: str
     model_id: str
-    disjoint: str | None
+    disjoint: str
     adapter: bool = False
 
 
