@@ -107,3 +107,11 @@ uv run sqlpilot-data export --spider SPIDER_DIR --rows picked.jsonl --joined joi
 
 Code is MIT. MultiSpider is distributed under a Creative Commons licence (the dataset card says
 `cc`). Spider is listed as cc-by-sa-4.0 on Hugging Face. Qwen3.5-4B is Apache-2.0.
+
+## Release the training set
+
+```
+uv run sqlpilot-data release --rows picked.jsonl --joined full-joined.jsonl --dev-en dev_en.json --dev-extra it=dev_it.json --dev-extra hi=dev_hi.json --out release
+```
+
+Writes `data/train.jsonl`, `data/dev_it.jsonl`, `data/dev_hi.jsonl` and a `README.md` dataset card for Hugging Face. Rows whose question is still English carry `english_fallback`. It stops when a dev database is also in the train rows.

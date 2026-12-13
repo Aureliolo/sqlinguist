@@ -1,6 +1,6 @@
 """Command line for the training data build: filter, select, job, join, export.
 
-Usage: sqlpilot-data filter|select|job|join|export --help
+Usage: sqlpilot-data filter|select|job|join|export|release --help
 Every path is an argument. Nothing here calls the network.
 """
 
@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections import Counter
 
+from sqlpilot.release import write_release
 from sqlpilot.spiderdata import (
     QUERY_TIMEOUT_SECONDS,
     check_overlap,
@@ -112,6 +113,27 @@ def _parser() -> argparse.ArgumentParser:
     _ = exporting.add_argument("--joined", type=Path, required=True)
     _ = exporting.add_argument("--out-dir", type=Path, required=True)
     _ = exporting.add_argument("--holdout-dbs", type=int, default=0)
+
+    releasing = commands.add_parser(
+        "release", help="write the Hugging Face dataset folder and its card"
+    )
+    _ = releasing.add_argument("--rows", type=Path, required=True)
+    _ = releasing.add_argument("--joined", type=Path, required=True)
+    _ = releasing.add_argument("--out", type=Path, required=True)
+    _ = releasing.add_argument(
+        "--dev-en",
+        type=Path,
+        required=True,
+        help="the English Spider dev file the extra dev sets are lined up with",
+    )
+    _ = releasing.add_argument(
+        "--dev-extra",
+        action="append",
+        default=[],
+        type=_named_path,
+        metavar="LANG=PATH",
+        help="a dev set in the Spider dev shape, repeat for each language",
+    )
     return parser
 
 
@@ -149,6 +171,17 @@ def main(argv: list[str] | None = None) -> None:
             )
             write_jsonl(args.out, (asdict(row) for row in joined))
             _join_table(joined, dropped, missing, tuple(args.languages))
+        case "release":
+            names = [name for name, _ in args.dev_extra]
+            if len(set(names)) != len(names):
+                parser.error("--dev-extra language given twice")
+            write_release(
+                read_examples(args.rows),
+                [Translated(**row) for row in read_jsonl(args.joined)],
+                args.dev_en,
+                dict(args.dev_extra),
+                args.out,
+            )
         case _:
             export_train(
                 read_examples(args.rows),
