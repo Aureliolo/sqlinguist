@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from sqlpilot.summary import Prediction
 
 QUESTIONS = [f"question {'x' * i}" for i in range(14)]
-QUESTIONS[3] = "<script>"
+QUESTIONS[3] = "<script>" + "x" * 8
 
 
 def preds(language: str, correct: list[bool], tag: str) -> list[Prediction]:
@@ -78,7 +78,7 @@ def test_header_says_what_the_page_is() -> None:
     assert "Spider databases" in page
 
 
-def test_overview_shows_accuracy_bars_and_the_paired_change_per_language() -> None:
+def test_overview_shows_the_accuracy_and_the_paired_change_per_language() -> None:
     base, tuned = fixtures()
     overview = view(build(base, tuned, QUESTIONS, {}, Options(("it",))), "overview")
     difference = compare(base, tuned)[0]
@@ -102,12 +102,12 @@ def test_examples_are_eight_wins_one_regression_and_two_failures() -> None:
     broke, failures = rest.split('class="ex fail"', 1)
     assert "tuned sql 13" in broke
     assert "tuned broke it" in broke
-    assert "tuned sql 0" in wins
-    assert "tuned sql 7" in wins
-    assert "tuned sql 8" not in wins
-    assert "tuned sql 9" not in wins
-    assert "base sql 0" in wins
-    assert "gold sql 0" in wins
+    assert "tuned sql 3" in wins
+    assert "tuned sql 9" in wins
+    assert "tuned sql 0" not in wins
+    assert "tuned sql 1<" not in wins
+    assert "base sql 3" in wins
+    assert "gold sql 3" in wins
     assert "both wrong" in failures
     assert "tuned sql 10" in failures
     assert "tuned sql 11" in failures
@@ -120,12 +120,13 @@ def test_sql_wraps_in_full_and_the_page_scrolls() -> None:
     assert "text-overflow" not in page
     assert "overflow: hidden" not in page
     assert "title=" not in page
-    assert "tuned sql 0" in unmarked(view(page, "en"))
+    assert "tuned sql " in unmarked(view(page, "en"))
 
 
 def test_text_from_the_data_is_escaped() -> None:
     base, tuned = fixtures()
-    tuned[0]["prediction"] = 'x" onmouseover="<b>'
+    for row in tuned:
+        row["prediction"] = 'x" onmouseover="<b>'
     page = build(base, tuned, QUESTIONS, {}, Options())
     assert "<script>" not in page
     assert "&lt;script&gt;" in page
@@ -380,8 +381,8 @@ def test_duplicate_gold_sql_and_duplicate_questions_are_shown_once() -> None:
     )
     ask = ["a", "bb", "ccc", "ccc"]
     page = build(base, tuned, ask, {}, Options())
-    assert shown(page, "en", "a")
-    assert not shown(page, "en", "bb")
+    assert not shown(page, "en", "a")
+    assert shown(page, "en", "bb")
     assert shown(page, "en", "ccc")
     assert page.count("<span>ccc</span>") == 1
 
@@ -420,7 +421,7 @@ def test_other_wins_fill_in_when_too_few_match_gold() -> None:
 
 def test_shape_ignores_aliases_and_quotes_but_not_tables_or_filters() -> None:
     aliased = (
-        'SELECT T1.a FROM Foo AS T1 JOIN "Bar" AS T2 ON T1.id = T2.fid WHERE T2.c = 1'
+        "SELECT T1.a FROM Foo AS T1 JOIN `Bar` AS T2 ON T1.id = T2.fid WHERE T2.c = 1"
     )
     plain = "select a from foo join `bar` on foo.id = bar.fid where c = 1"
     assert shape(aliased) == shape(plain)
@@ -428,6 +429,14 @@ def test_shape_ignores_aliases_and_quotes_but_not_tables_or_filters() -> None:
     assert shape(plain) != shape(plain.replace("foo join", "baz join"))
     assert shape(plain) != shape(plain.replace("c = 1", "d = 1"))
     assert shape("") == (frozenset(), frozenset())
+
+
+def test_a_double_quoted_name_after_from_or_join_is_a_table() -> None:
+    assert shape('SELECT a FROM "Foo" JOIN "Bar" ON x = 1') == ({"foo", "bar"}, {"x"})
+
+
+def test_every_name_subtype_counts_as_a_name_in_a_filter() -> None:
+    assert shape("SELECT a FROM t WHERE Date = 1") == ({"t"}, {"date"})
 
 
 def test_a_question_with_a_translation_slip_is_passed_over_when_others_exist() -> None:
@@ -447,6 +456,8 @@ def test_a_question_with_a_translation_slip_is_passed_over_when_others_exist() -
     ("question", "language", "expected"),
     [
         ("Was ist ?", "de", True),
+        ("mỗi quê hương có bao nhiêu giáo viên .", "vi", True),
+        ("a , b", "vi", True),
         ("Was ist \u201edog\u201c hier", "de", True),
         ("Combien \u00abdog\u00bb", "fr", True),
         ("\u63cf\u8ff0\u201ch\u201d\u7ae0\u8282", "zh", True),
@@ -532,3 +543,136 @@ def test_main_takes_names_and_links(tmp_path: Path) -> None:
     assert "<h1>Tuned-Y against its base, Base-X</h1>" in page
     assert '<a href="https://m.example/model">Model</a>' in page
     assert '<a href="https://c.example/code">Code</a>' in page
+
+
+def test_a_medium_question_comes_before_shorter_easy_ones() -> None:
+    golds = [f"SELECT {i}" for i in range(9)]
+    base, tuned = wins("en", golds, ["b"] * 9, ["u"] * 9)
+    levels = ["easy"] * 8 + ["medium"]
+    page = build(base, tuned, questions(9), {}, Options(hardness=levels))
+    assert shown(page, "en", questions(9)[8])
+    assert not shown(page, "en", questions(9)[0])
+    assert page.index(f"<span>{questions(9)[8]}</span>") < page.index(
+        f"<span>{questions(9)[4]}</span>"
+    )
+
+
+def test_hardness_orders_medium_hard_easy_extra() -> None:
+    golds = [f"SELECT {i}" for i in range(4)]
+    base, tuned = wins("en", golds, ["b"] * 4, ["u"] * 4)
+    levels = ["extra", "easy", "hard", "medium"]
+    page = build(base, tuned, questions(4), {}, Options(hardness=levels))
+    order = [page.index(f"<span>{questions(4)[i]}</span>") for i in (3, 2, 1, 0)]
+    assert order == sorted(order)
+
+
+def test_a_double_quoted_string_is_a_value_like_a_single_quoted_one() -> None:
+    double = shape('SELECT a FROM t WHERE name = "Kabul"')
+    assert double == shape("SELECT a FROM t WHERE name = 'Kabul'")
+    assert double == ({"t"}, {"name"})
+
+
+def test_columns_that_sqlparse_tags_as_keywords_count_as_names() -> None:
+    assert shape("SELECT a FROM t WHERE Year = 2000") == ({"t"}, {"year"})
+    both = shape("SELECT a FROM t WHERE Type = 1 AND Status = 2")
+    assert both == ({"t"}, {"type", "status"})
+    assert shape("SELECT a FROM t GROUP BY b ORDER BY b DESC") == ({"t"}, set())
+
+
+def test_a_query_too_long_to_parse_does_not_match_instead_of_aborting() -> None:
+    huge = " ".join(["SELECT", *["a,"] * 10000, "a FROM t"])
+    assert shape(huge) is None
+    base, tuned = wins("en", [huge, "SELECT a FROM t"], ["b", "b"], [huge, "u"])
+    page = build(base, tuned, questions(2), {}, Options())
+    assert all(shown(page, "en", q) for q in questions(2))
+
+
+def test_an_alias_prefix_or_a_bracket_does_not_make_a_token_differ_from_gold() -> None:
+    base, tuned = wins(
+        "en",
+        ["SELECT T1.Airline FROM x AS T1 WHERE b = 1"],
+        ["SELECT Airline FROM x WHERE ( b = 1 )"],
+        ["SELECT c.Airline FROM x WHERE d = 1"],
+    )
+    en = view(build(base, tuned, ["q"], {}, Options()), "en")
+    assert "<mark>Airline" not in en
+    assert "<mark>c.Airline" not in en
+    assert "<mark>(" not in en
+    assert "<mark>)" not in en
+    assert "<mark>d</mark>" in en
+
+
+def test_at_most_one_card_per_database_in_a_view() -> None:
+    golds = [f"SELECT {i}" for i in range(3)]
+    base, tuned = wins("en", golds, ["b"] * 3, ["u"] * 3)
+    page = build(
+        base, tuned, questions(3), {}, Options(databases=["one", "one", "two"])
+    )
+    assert not shown(page, "en", questions(3)[0])
+    assert shown(page, "en", questions(3)[1])
+    assert shown(page, "en", questions(3)[2])
+
+
+def test_the_terms_name_the_gold_and_the_question_source_of_each_language() -> None:
+    langs = ("de", "pt", "it")
+    base = [row for lang in langs for row in preds(lang, [False], "base")]
+    tuned = [row for lang in langs for row in preds(lang, [True], "tuned")]
+    page = build(base, tuned, ["q"], {}, Options(("it",)))
+    assert "Gold: the reference SQL from Spider." in page
+    assert "Base: Qwen3.5-4B before tuning. Tuned: SQLinguist-4B." in page
+    assert " MultiSpider (human post-edited) for German." in page
+    assert (
+        " spider-pt (machine translation plus manual revision) for Portuguese." in page
+    )
+    assert " Our own machine translation for Italian." in page
+
+
+def test_the_overview_heading_row_says_how_many_questions_each() -> None:
+    overview = view(build(*fixtures(), QUESTIONS, {}, Options()), "overview")
+    assert "change in points (95% interval), 14 questions each" in overview
+
+
+def test_the_heading_row_cells_use_the_same_narrow_layout_as_the_data_cells() -> None:
+    overview = view(build(*fixtures(), QUESTIONS, {}, Options()), "overview")
+    head, _, data = overview.partition('<div class="row">')
+    order = {"plot", "change"}
+
+    def classes(html: str, pattern: str) -> list[str]:
+        found = re.findall(pattern, html)
+        return [next((w for w in c.split() if w in order), "") for c in found]
+
+    heads = classes(head, r'<div class="head ?([^"]*)">')
+    cells = classes(data.split('<div class="row">')[0], r'<div(?: class="([^"]*)")?>')
+    assert heads == cells == ["", "plot", "", "change"]
+
+
+def test_the_legend_explains_blue_grey_and_red() -> None:
+    legend = view(build(*fixtures(), QUESTIONS, {}, Options()), "overview")
+    assert "Blue means the interval is above zero" in legend
+    assert "grey that it includes zero (within noise)" in legend
+    assert "red that it is below zero" in legend
+
+
+def test_a_view_without_a_regression_does_not_promise_one() -> None:
+    page = build(*fixtures(), QUESTIONS, {}, Options())
+    assert "English: what tuning fixed, one it broke, and what stayed wrong" in page
+    assert "Italian: what tuning fixed and what stayed wrong" in page
+
+
+def test_brand_is_one_css_rule() -> None:
+    assert build(*fixtures(), QUESTIONS, {}, Options()).count(".brand {") == 1
+
+
+def test_the_takeaway_gives_a_range_and_joins_three_languages() -> None:
+    base: list[Prediction] = []
+    tuned: list[Prediction] = []
+    for language, right in (("de", 40), ("es", 30), ("fr", 20)):
+        base += [sql_row(i, language, ok=False, sql="a", gold="a") for i in range(40)]
+        tuned += [
+            sql_row(i, language, ok=i < right, sql="a", gold="a") for i in range(40)
+        ]
+    page = build(base, tuned, questions(40), {}, Options())
+    assert (
+        "Tuning adds 50.0 to 100.0 points of accuracy in German, Spanish and French."
+        in page
+    )
