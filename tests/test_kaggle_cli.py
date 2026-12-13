@@ -72,10 +72,11 @@ def test_pilot_arguments_are_written_into_the_script_and_datasets_attached(
 
 
 def _push(
-    monkeypatch: pytest.MonkeyPatch, argv: list[str]
-) -> tuple[list[Path], list[list[str]]]:
-    staged: list[Path] = []
-    ran: list[list[str]] = []
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    staged: list[Path],
+    ran: list[list[str]],
+) -> None:
 
     def fake_stage(directory: Path, *_args: object) -> None:
         staged.append(directory)
@@ -86,7 +87,6 @@ def _push(
     monkeypatch.setattr("sqlpilot.kaggle_cli.stage", fake_stage)
     monkeypatch.setattr("sqlpilot.kaggle_cli.subprocess.run", fake_run)
     main(["push", "--user", "someone", *argv])
-    return staged, ran
 
 
 @pytest.mark.parametrize(
@@ -103,7 +103,7 @@ def test_push_refuses_a_path_git_bash_rewrote(
     staged: list[Path] = []
     ran: list[list[str]] = []
     with pytest.raises(SystemExit) as raised:
-        staged, ran = _push(monkeypatch, argv)
+        _push(monkeypatch, argv, staged, ran)
     assert raised.value.code == 2
     assert "MSYS_NO_PATHCONV=1" in capsys.readouterr().err
     assert staged == []
@@ -111,7 +111,9 @@ def test_push_refuses_a_path_git_bash_rewrote(
 
 
 def test_push_stages_kaggle_paths(monkeypatch: pytest.MonkeyPatch) -> None:
-    staged, ran = _push(
+    staged: list[Path] = []
+    ran: list[list[str]] = []
+    _push(
         monkeypatch,
         [
             "--model",
@@ -119,6 +121,8 @@ def test_push_stages_kaggle_paths(monkeypatch: pytest.MonkeyPatch) -> None:
             "--extra",
             "it=/kaggle/input/x/dev_it.json",
         ],
+        staged,
+        ran,
     )
     assert len(staged) == 1
     assert len(ran) == 1
