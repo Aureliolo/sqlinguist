@@ -105,12 +105,13 @@ def _parser() -> argparse.ArgumentParser:
     _ = joining.add_argument("--languages", nargs="+", default=list(LANGUAGES))
 
     exporting = commands.add_parser(
-        "export", help="write train.jsonl and the audit samples"
+        "export", help="write train.jsonl, train-raw.jsonl and the audit samples"
     )
     _ = exporting.add_argument("--spider", type=Path, required=True)
     _ = exporting.add_argument("--rows", type=Path, required=True)
     _ = exporting.add_argument("--joined", type=Path, required=True)
     _ = exporting.add_argument("--out-dir", type=Path, required=True)
+    _ = exporting.add_argument("--holdout-dbs", type=int, default=0)
     return parser
 
 
@@ -154,4 +155,5 @@ def main(argv: list[str] | None = None) -> None:
                 [Translated(**row) for row in read_jsonl(args.joined)],
                 args.spider,
                 args.out_dir,
+                args.holdout_dbs,
             )

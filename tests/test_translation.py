@@ -368,6 +368,21 @@ def test_export_writes_english_and_translated_chat_rows_and_audit_samples(
     assert audit[0]["query"] == DUTCH.query
 
 
+def test_export_writes_raw_rows_and_holds_out_whole_databases(tmp_path: Path) -> None:
+    spider = _spider(tmp_path)
+    out = tmp_path / "out"
+    export_train([DUTCH], [], spider, out)
+    raw = read_jsonl(out / "train-raw.jsonl")
+    messages = read_jsonl(out / "train.jsonl")[0]["messages"]
+    assert raw[0]["prompt"] == f"{SYSTEM_PROMPT}\n\n{messages[1]['content']}"
+    assert raw[0]["completion"] == f"```sql\n{DUTCH.query}\n```"
+    assert not (out / "holdout-raw.jsonl").exists()
+    export_train([DUTCH], [], spider, out, holdout_dbs=1)
+    assert read_jsonl(out / "train.jsonl") == []
+    assert read_jsonl(out / "train-raw.jsonl") == []
+    assert [row["id"] for row in read_jsonl(out / "holdout-raw.jsonl")] == [7]
+
+
 def test_the_audit_sample_holds_at_most_100_rows_per_language(tmp_path: Path) -> None:
     spider = _spider(tmp_path)
     rows = [

@@ -331,8 +331,14 @@ def export_train(
     joined: list[Translated],
     spider: Path,
     out_dir: Path,
+    holdout_dbs: int = 0,
 ) -> None:
-    """Write train.jsonl (English plus joined rows) and audit-LANG.jsonl samples."""
+    """Write train.jsonl, train-raw.jsonl, holdout-raw.jsonl and audit-LANG.jsonl.
+
+    train-raw.jsonl is for an upload that takes one prompt and one completion: the
+    prompt is the system text, a blank line, then the eval's user message. The rows of
+    holdout_dbs databases, chosen by a fixed seed, go to holdout-raw.jsonl only.
+    """
     schemas: dict[str, str] = {}
 
     def record(
@@ -353,8 +359,26 @@ def export_train(
 
     rows = [record(e.id, e.db_id, "en", e.question, e.query) for e in examples]
     rows += [record(t.id, t.db_id, t.language, t.question, t.query) for t in joined]
-    write_jsonl(out_dir / "train.jsonl", rows)
     rng = random.Random(AUDIT_SEED)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - a reproducible sample, not security
+    held = set(rng.sample(sorted({str(r["db_id"]) for r in rows}), holdout_dbs))
+    train = [row for row in rows if row["db_id"] not in held]
+    write_jsonl(out_dir / "train.jsonl", train)
+
+    def raw(row: dict[str, object]) -> dict[str, object]:
+        _, user, assistant = cast("list[dict[str, str]]", row["messages"])
+        return {
+            "id": row["id"],
+            "language": row["language"],
+            "prompt": f"{SYSTEM_PROMPT}\n\n{user['content']}",
+            "completion": assistant["content"],
+        }
+
+    write_jsonl(out_dir / "train-raw.jsonl", map(raw, train))
+    if held:
+        write_jsonl(
+            out_dir / "holdout-raw.jsonl",
+            (raw(row) for row in rows if row["db_id"] in held),
+        )
     for language in sorted({t.language for t in joined}):
         rows_of = [t for t in joined if t.language == language]
         sample = rng.sample(rows_of, min(AUDIT_SIZE, len(rows_of)))
