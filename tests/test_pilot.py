@@ -333,6 +333,62 @@ def test_a_torch_out_of_memory_becomes_a_generation_out_of_memory(
         _ = Generator()(["prompt"])
 
 
+def test_decoding_ignores_the_models_own_repetition_penalty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    class Output:
+        def __getitem__(self, _key: object) -> object:
+            return object()
+
+    torch = types.SimpleNamespace(
+        float16="float16",
+        inference_mode=contextlib.nullcontext,
+        cuda=types.SimpleNamespace(OutOfMemoryError=FakeOutOfMemoryError),
+    )
+
+    class Model:
+        def to(self, _device: str) -> Model:
+            return self
+
+        def eval(self) -> Model:
+            return self
+
+        @staticmethod
+        def generate(**kwargs: object) -> Output:
+            seen.update(kwargs)
+            return Output()
+
+    class Tokenizer:
+        @staticmethod
+        def apply_chat_template(*_args: object, **_kwargs: object) -> str:
+            return "text"
+
+        def __call__(self, *_args: object, **_kwargs: object) -> FakeBatch:
+            return FakeBatch(input_ids=types.SimpleNamespace(shape=(1, 1)))
+
+        @staticmethod
+        def batch_decode(*_args: object, **_kwargs: object) -> list[str]:
+            return ["SELECT 1"]
+
+    def load_tokenizer(*_args: object, **_kwargs: object) -> Tokenizer:
+        return Tokenizer()
+
+    def load_model(*_args: object, **_kwargs: object) -> Model:
+        return Model()
+
+    transformers = types.SimpleNamespace(
+        AutoTokenizer=types.SimpleNamespace(from_pretrained=load_tokenizer),
+        AutoModelForImageTextToText=types.SimpleNamespace(from_pretrained=load_model),
+    )
+    modules = {"torch": torch, "transformers": transformers}
+    monkeypatch.setattr("sqlpilot.pilot.importlib.import_module", modules.__getitem__)
+    assert Generator()(["prompt"]) == ["SELECT 1"]
+    assert seen["repetition_penalty"] == pytest.approx(1.0)
+    assert seen["do_sample"] is False
+
+
 def test_later_batches_start_at_the_size_that_worked(tmp_path: Path, db: Path) -> None:
     out = tmp_path / "predictions.jsonl"
     seen: list[int] = []

@@ -300,7 +300,10 @@ class Generator:
         try:
             with self._torch.inference_mode():
                 generated = self._model.generate(
-                    **batch, max_new_tokens=self._max_new_tokens, do_sample=False
+                    **batch,
+                    max_new_tokens=self._max_new_tokens,
+                    do_sample=False,
+                    repetition_penalty=1.0,
                 )
         except self._torch.cuda.OutOfMemoryError as error:
             raise GenerationOutOfMemoryError from error
