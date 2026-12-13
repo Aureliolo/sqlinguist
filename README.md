@@ -71,7 +71,7 @@ This prints accuracy per language with a paired bootstrap 95% interval over ques
 English, and the median seconds per question. Seconds are the batch time divided by the batch size, including any failed attempts before a split, and the median covers the same questions as accuracy. The last column counts questions scored wrong because they ran out of GPU memory even alone.
 `--compare` gives per language the tuned minus base accuracy with a paired bootstrap 95% interval, the questions only one model got right and an exact McNemar p.
 
-Add `--by-hardness DEV_JSON` to `--compare` for a table of base and tuned accuracy per language and Spider hardness level (easy, medium, hard, extra), with the question count and a paired bootstrap 95% interval of the difference. `DEV_JSON` is MultiSpider's English dev file, which the pilot downloads to `multispider/with_english_value/dev_en.json` under its `--data` directory, and whose parsed `sql` gives the level. Questions are matched by index within a language.
+Add `--by-hardness DEV_JSON` to `--compare` for a table of base and tuned accuracy per language and Spider hardness level (easy, medium, hard, extra), with the question count and a paired bootstrap 95% interval of the difference. `DEV_JSON` is MultiSpider's English dev file. Download `https://huggingface.co/datasets/dreamerdeo/multispider/resolve/main/dataset/multispider/with_english_value/dev_en.json` (the `DATASET_URL` in `src/sqlpilot/pilot.py` plus that path). Its parsed `sql` gives the level. Questions are matched by index within a language.
 
 ```
 uv run pilot-summary --compare out/predictions-base.jsonl out/predictions-tuned.jsonl --by-hardness dev_en.json
@@ -114,4 +114,4 @@ Code is MIT. MultiSpider is distributed under a Creative Commons licence (the da
 uv run sqlpilot-data release --rows picked.jsonl --joined full-joined.jsonl --dev-en dev_en.json --dev-extra it=dev_it.json --dev-extra hi=dev_hi.json --out release
 ```
 
-Writes `data/train.jsonl`, `data/dev_it.jsonl`, `data/dev_hi.jsonl` and a `README.md` dataset card for Hugging Face. Rows whose question is still English carry `english_fallback`. It stops when a dev database is also in the train rows.
+Writes `data/train.jsonl`, `data/dev_it.jsonl`, `data/dev_hi.jsonl` and a `README.md` dataset card for Hugging Face. Rows whose question is still English carry `english_fallback`. It stops when a dev database is also in the train rows or a `--dev-extra` code is not a known language, and it clears `release/data` before writing. The card does not claim the gold queries were run: that is the `filter` step.

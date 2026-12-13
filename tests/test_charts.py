@@ -80,6 +80,22 @@ def test_the_hardness_chart_has_a_bar_per_language_and_level() -> None:
     assert (min(heights(swapped)), max(heights(swapped))) == (-100, 0)
 
 
+def test_the_hardness_whiskers_span_the_interval_around_each_bar() -> None:
+    figure = hardness_chart(rows(3), rows(2), LABELS, ())
+    axes: Any = figure.axes[0]
+    spans = 0
+    whiskers = [c for c in axes.containers if hasattr(c, "lines")]
+    bar_groups = [c for c in axes.containers if not hasattr(c, "lines")]
+    assert len(whiskers) == len(bar_groups) == 4
+    for whisker, group in zip(whiskers, bar_groups, strict=True):
+        segments = whisker.lines[2][0].get_segments()
+        for bar, segment in zip(group.patches, segments, strict=True):
+            low, high = sorted(float(y) for _, y in segment)
+            assert low < bar.get_height() < high
+            spans += 1
+    assert spans == 12
+
+
 def test_the_command_writes_both_pngs(tmp_path: Path) -> None:
     dev_json = tmp_path / "dev.json"
     easy = {

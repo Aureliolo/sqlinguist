@@ -105,6 +105,42 @@ def test_the_card_has_front_matter_and_counts_from_the_files(tmp_path: Path) -> 
     assert "@inproceedings{yu-etal-2018-spider" in card
 
 
+def test_a_bad_dev_language_code_stops_the_release_before_any_write(
+    tmp_path: Path,
+) -> None:
+    for code in ("pt-BR", "en"):
+        args = _inputs(tmp_path)
+        place = args.index("--dev-extra") + 1
+        args[place] = args[place].replace("it=", f"{code}=")
+        with pytest.raises(ValueError, match="unknown dev language"):
+            main(args)
+        assert not (tmp_path / "out").exists()
+
+
+def test_a_stale_dev_file_from_an_earlier_run_is_removed(tmp_path: Path) -> None:
+    stale = tmp_path / "out/data/dev_fr.jsonl"
+    stale.parent.mkdir(parents=True)
+    _ = stale.write_text("{}\n", encoding="utf-8")
+    main(_inputs(tmp_path))
+    assert not stale.exists()
+
+
+def test_the_card_names_languages_and_counts_them_from_the_data(tmp_path: Path) -> None:
+    main(_inputs(tmp_path))
+    card = (tmp_path / "out/README.md").read_text(encoding="utf-8")
+    assert "English and 1 other languages" in card
+    assert "## Test set Italian" in card
+    assert "No public Spider-style set exists for this language" in card
+    for line in (
+        "pretty_name:",
+        "- text-to-sql",
+        "multilinguality:",
+        "source_datasets:",
+    ):
+        assert line in card
+    assert "checked by execution" not in card
+
+
 def test_a_dev_database_in_the_train_rows_stops_the_release(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="share databases"):
         main(_inputs(tmp_path, train_db="dev_db"))

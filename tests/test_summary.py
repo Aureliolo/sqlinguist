@@ -12,6 +12,7 @@ from sqlpilot.summary import (
     load_hardness,
     main,
     mcnemar,
+    paired_interval,
     shared,
     summarise,
 )
@@ -226,6 +227,14 @@ def test_by_hardness_carries_a_paired_interval_of_the_difference() -> None:
     mixed = [record(i, "en", correct=i % 2 == 0) for i in range(20)]
     [noisy] = by_hardness(base, mixed, labels)
     assert noisy.interval[0] < 0.5 < noisy.interval[1]
+
+
+def test_paired_interval_is_narrow_when_the_two_runs_move_together() -> None:
+    a = [i % 2 == 0 for i in range(200)]
+    b = [x or i % 20 == 1 for i, x in enumerate(a)]
+    low, high = paired_interval(a, b)
+    assert low < 0.05 < high
+    assert high - low < 0.1
 
 
 def test_shared_keeps_only_pairs_in_both_files() -> None:

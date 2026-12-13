@@ -1,4 +1,4 @@
-"""Command line for the training data build: filter, select, job, join, export.
+"""Command line for the training data build: filter, select, job, join, export, release.
 
 Usage: sqlpilot-data filter|select|job|join|export|release --help
 Every path is an argument. Nothing here calls the network.

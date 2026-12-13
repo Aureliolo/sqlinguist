@@ -5,6 +5,7 @@ are read back from the written files, never passed in.
 """
 
 import json
+import shutil
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,7 @@ NAMES = {
     "pt": "Portuguese",
     "hi": "Hindi",
 }
+DEV_NAMES = {**NAMES, "hi": "Hindi (Devanagari)"}
 SIZE_CATEGORIES = (
     (1_000, "n<1K"),
     (10_000, "1K<n<10K"),
@@ -37,22 +39,27 @@ SIZE_CATEGORIES = (
     (1_000_000, "100K<n<1M"),
 )
 INTRO = (
-    "Questions from the Spider train set in English and nine other languages, each"
-    " with its gold SQL and database id. Every row of the train split is one question"
-    " in one language. The `question_en` column holds the English original."
+    "Questions from the Spider train set in English and {others} other languages,"
+    " each with its gold SQL and database id. Every row of the train split is one"
+    " question in one language. The `question_en` column holds the English original."
 )
 METHOD = (
     "A stratified sample of Spider train questions was translated by an outside"
-    " translation service. Values that appear in the gold SQL were replaced by"
-    " placeholders before translation and put back afterwards. A row was dropped"
-    " when a value or placeholder did not survive the translation. The SQL is"
-    " unchanged. Rows whose question is still the English text carry"
-    " `english_fallback` true."
+    " translation service. A value in the gold SQL (a quoted string or a number of"
+    " more than one letter or digit) that the question holds exactly once as a whole"
+    " word was replaced by a placeholder before translation and put back afterwards."
+    " Other values stayed in the text. A translation was dropped when it had no"
+    " matching upload row, repeated an earlier row, lost or invented a placeholder,"
+    " left the question unchanged or empty, was mostly in the wrong script (Japanese,"
+    " Chinese and Hindi only), lost a gold SQL value from the English question, or"
+    " lost a code-like identifier (with an underscore, a digit or an inner capital)"
+    " from it. The SQL is unchanged. Rows whose question is still the English text"
+    " carry `english_fallback` true."
 )
 DEV_NOTE = (
     "The `dev_{language}` config holds the Spider dev questions machine-translated"
-    " into {name}. It is machine-made and not checked by people. No public test set"
-    " exists for this language."
+    " into {name}. It is machine-made and not checked by people. No public"
+    " Spider-style set exists for this language."
 )
 _TITLE = (
     "Spider: A Large-Scale Human-Labeled Dataset for Complex and Cross-Domain"
@@ -176,7 +183,7 @@ def _card(out: Path, dev_languages: list[str]) -> str:
     body = [
         "# Multilingual Spider text-to-SQL",
         "",
-        INTRO,
+        INTRO.format(others=len(train[0]) - 1),
         "",
         "## How it was made",
         "",
@@ -194,11 +201,11 @@ def _card(out: Path, dev_languages: list[str]) -> str:
             f"    path: {path}",
         ]
         body += [
-            f"## Test set {language}",
+            f"## Test set {DEV_NAMES[language]}",
             "",
-            DEV_NOTE.format(language=language, name=NAMES[language]),
+            DEV_NOTE.format(language=language, name=DEV_NAMES[language]),
             "",
-            *_table(f"Dev {language}", _counts(out / path)),
+            *_table(f"Dev {DEV_NAMES[language]}", _counts(out / path)),
             "",
         ]
     body += [
@@ -219,6 +226,15 @@ def _card(out: Path, dev_languages: list[str]) -> str:
     front = [
         "---",
         "license: cc-by-sa-4.0",
+        "pretty_name: Multilingual Spider text-to-SQL",
+        "tags:",
+        "- text-to-sql",
+        "- sql",
+        "- multilingual",
+        "multilinguality:",
+        "- multilingual",
+        "source_datasets:",
+        "- xlangai/spider",
         "language:",
         *(f"- {language}" for language in languages),
         "task_categories:",
@@ -242,20 +258,30 @@ def write_release(
 ) -> None:
     """Write data/train.jsonl, data/dev_LANG.jsonl and README.md under out.
 
-    Raises ValueError when a dev database also appears in the train rows.
+    Raises ValueError for a dev language outside NAMES or en, or when a dev database
+    also appears in the train rows. Nothing is written then. The data folder is
+    cleared first, so no file from an earlier run stays.
     """
+    unknown = sorted(code for code in dev_extra if code not in NAMES or code == "en")
+    if unknown:
+        msg = f"unknown dev language: {', '.join(unknown)}"
+        raise ValueError(msg)
     english = json.loads(dev_en.read_text(encoding="utf-8"))
     rows = _train_rows(examples, joined)
     shared = sorted({str(row["db_id"]) for row in rows} & db_ids_of(dev_en))
     if shared:
         msg = f"train and test sets share databases: {{'dev': {shared}}}"
         raise ValueError(msg)
-    write_jsonl(out / TRAIN_FILE, rows)
-    for language, path in sorted(dev_extra.items()):
-        dev = json.loads(path.read_text(encoding="utf-8"))
-        write_jsonl(
-            out / f"data/dev_{language}.jsonl", _dev_rows(language, dev, english)
+    dev_rows = {
+        language: _dev_rows(
+            language, json.loads(path.read_text(encoding="utf-8")), english
         )
+        for language, path in sorted(dev_extra.items())
+    }
+    shutil.rmtree(out / "data", ignore_errors=True)
+    write_jsonl(out / TRAIN_FILE, rows)
+    for language, dev in dev_rows.items():
+        write_jsonl(out / f"data/dev_{language}.jsonl", dev)
     _ = (out / "README.md").write_text(
         _card(out, sorted(dev_extra)), encoding="utf-8", newline="\n"
     )
