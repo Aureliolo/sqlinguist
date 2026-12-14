@@ -710,6 +710,19 @@ def _size(label: str) -> float | None:
     return float(found[1]) if found else None
 
 
+def _within_noise(within: list[str]) -> str:
+    noun = "changes" if len(within) > 1 else "change"
+    cause = "their intervals include" if len(within) > 1 else "its interval includes"
+    where = _join([_name(x) for x in within])
+    return f"The {noun} in {where} {_are(within)} within noise, since {cause} zero."
+
+
+def _bound(value: float) -> str:
+    """Signed points, with two decimals where one would print a signed zero."""
+    text = signed(value)
+    return f"{100 * value:+.2f}" if text in {"+0.0", "-0.0"} else text
+
+
 def _reading(
     differences: dict[str, Difference],
     languages: list[str],
@@ -740,14 +753,7 @@ def _reading(
                 f"Tuning {verb} {span} points in {names}, with {plural} {side} zero."
             )
     if within:
-        names = _join([_name(x) for x in within])
-        noun = "changes" if len(within) > 1 else "change"
-        cause = (
-            "their intervals include" if len(within) > 1 else "its interval includes"
-        )
-        sentences.append(
-            f"The {noun} in {names} {_are(within)} within noise, since {cause} zero."
-        )
+        sentences.append(_within_noise(within))
     return [" ".join(sentences), ""]
 
 
@@ -934,7 +940,7 @@ def _others(
     ]
 
 
-def _ablation_reading(
+def ablation_reading(
     label: str,
     found: dict[str, Difference],
     ordered: list[str],
@@ -952,22 +958,23 @@ def _ablation_reading(
                 f"{NAME} is {word} {label} in {where}, with {plural} {side} zero."
             )
     if within:
-        noun = "changes" if len(within) > 1 else "change"
-        cause = (
-            "their intervals include" if len(within) > 1 else "its interval includes"
-        )
-        where = _join([_name(x) for x in within])
-        sentences.append(
-            f"The {noun} in {where} {_are(within)} within noise, since {cause} zero."
-        )
+        sentences.append(_within_noise(within))
     if overall:
-        low, high = (signed(x) for x in overall.interval)
-        change = signed(overall.difference)
+        low, high = (_bound(x) for x in overall.interval)
+        change = _bound(overall.difference)
+        if overall.interval[0] > 0:
+            direction = f"{NAME} is ahead of {label} overall."
+        elif overall.interval[1] < 0:
+            direction = f"{NAME} is behind {label} overall."
+        else:
+            direction = (
+                "The change overall is within noise, since the interval includes zero."
+            )
         lead = (
-            f"Across all human-checked languages pooled, the change is {change}"
-            f" points, with a 95% interval of [{low}, {high}]."
+            f"Across all human-checked languages pooled, the change is {change} points,"
+            f" with a 95% interval of [{low}, {high}]."
         )
-        sentences.append(lead)
+        sentences.append(f"{lead} {direction}")
     return " ".join(sentences)
 
 
@@ -975,6 +982,9 @@ def _ablations(
     options: CardOptions, tuned: list[Prediction], ordered: list[str]
 ) -> list[str]:
     notes = dict(options.ablation_notes)
+    if unnoted := [x for x, _ in options.ablations if x not in notes]:
+        msg = f"ablation needs a note: {', '.join(unnoted)}"
+        raise ValueError(msg)
     machine_made = options.machine_made
     body: list[str] = []
     keys = {(p["language"], p["id"]) for p in tuned}
@@ -1022,7 +1032,7 @@ def _ablations(
             "",
             notes[label],
             "",
-            _ablation_reading(label, found, ordered, overall),
+            ablation_reading(label, found, ordered, overall),
             f"Changes are {NAME} minus {label}, on the same full dev sets.",
             "",
             *table([x for x in ordered if x not in machine_made]),
@@ -1356,6 +1366,13 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if unknown := [x for x, _ in args.other_hub if x not in {y for y, _ in args.other}]:
         parser.error(f"--other-hub has no matching --other: {', '.join(unknown)}")
+    for flag, pairs in (
+        ("--ablation", args.ablation),
+        ("--ablation-note", args.ablation_note),
+    ):
+        labels = [x for x, _ in pairs]
+        if repeated := sorted({x for x in labels if labels.count(x) > 1}):
+            parser.error(f"{flag} given twice for: {', '.join(repeated)}")
     named = {x for x, _ in args.ablation}
     if unknown := [x for x, _ in args.ablation_note if x not in named]:
         parser.error(

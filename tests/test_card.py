@@ -5,12 +5,13 @@ import re
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import sys
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from sqlpilot.card import CardOptions, build_card, main, provenance
+from sqlpilot.card import CardOptions, ablation_reading, build_card, main, provenance
 from sqlpilot.pilot import SYSTEM_PROMPT, build_prompt
+from sqlpilot.summary import Difference
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -970,6 +971,58 @@ def test_the_ablation_pooled_line_covers_human_checked_languages_only() -> None:
     card = _ablation_card({"en": (4, 2), "de": (4, 2), "it": (2, 4)})
     line = "the change is +25.0 points, with a 95% interval of ["
     assert line in card
+
+
+def test_the_pooled_ablation_sentence_says_the_direction_without_a_signed_zero() -> (
+    None
+):
+    def pooled(low: float, high: float) -> str:
+        middle = (low + high) / 2
+        overall = Difference(
+            "all", 100, 0.5, 0.5, middle, (low, high), cast("Any", None)
+        )
+        return ablation_reading("A", {}, [], overall)
+
+    assert "SQLinguist-4B is behind A overall." in pooled(-0.022, -0.0004)
+    assert "[-2.2, -0.04]" in pooled(-0.022, -0.0004)
+    assert "SQLinguist-4B is ahead of A overall." in pooled(0.0004, 0.022)
+    assert "[+0.04, +2.2]" in pooled(0.0004, 0.022)
+    assert "within noise, since the interval includes zero" in pooled(-0.0004, 0.022)
+    assert "-0.0," not in pooled(-0.022, -0.0004)
+
+
+def test_an_ablation_without_a_note_is_refused_by_name() -> None:
+    base, tuned = _pair({"en": (4, 2)})
+    options = CardOptions(
+        ("it",),
+        "someone/data",
+        "mit",
+        "someone/model",
+        "disjoint",
+        ablations=(("Lonely", base),),
+    )
+    with pytest.raises(ValueError, match="Lonely"):
+        _ = build_card(base, tuned, ["easy"] * 100, {}, options)
+
+
+def test_duplicate_ablation_labels_and_notes_are_refused(tmp_path: Path) -> None:
+    ablation = _predictions(tmp_path / "ablation.jsonl", 5)
+    note = ("--ablation-note", "Solo=Fewer rows.")
+    with pytest.raises(SystemExit):
+        _ = _run(
+            tmp_path,
+            {},
+            ("train_db",),
+            "--ablation",
+            f"Solo={ablation}",
+            "--ablation",
+            f"Solo={ablation}",
+            *note,
+        )
+    with pytest.raises(SystemExit):
+        _ = _run(
+            tmp_path, {}, ("train_db",), "--ablation", f"Solo={ablation}", *note, *note
+        )
 
 
 def test_every_ablation_needs_a_note_and_every_note_an_ablation(
