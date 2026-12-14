@@ -4,14 +4,30 @@ SQLinguist-4B is Qwen3.5-4B fine-tuned to write SQL from questions in ten langua
 
 ## Results
 
-RESULTS TABLE
+Execution accuracy on Spider dev, 1,034 questions per language. Change is in points.
+
+| Language | Qwen3.5-4B | SQLinguist-4B | Change |
+| --- | --- | --- | --- |
+| All human-checked languages | 69.6% | 73.0% | +3.3 |
+| English (en) | 76.2% | 78.0% | +1.8 |
+| German (de) | 74.5% | 77.1% | +2.6 |
+| French (fr) | 73.2% | 74.4% | +1.2 |
+| Japanese (ja) | 63.5% | 67.6% | +4.1 |
+| Chinese (zh) | 68.7% | 73.2% | +4.5 |
+| Spanish (es) | 71.3% | 74.2% | +2.9 |
+| Vietnamese (vi) | 63.2% | 67.7% | +4.5 |
+| Portuguese (pt) | 66.6% | 71.5% | +4.8 |
+| Italian (it), machine-translated test set | 72.1% | 76.0% | +3.9 |
+| Hindi (hi), machine-translated test set | 70.0% | 73.8% | +3.8 |
+
+Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
 
 ## Models and data
 
-- Model on Hugging Face: HF_MODEL
-- Training data on Hugging Face (CC BY-SA 4.0): HF_DATASET
-- Model on Kaggle: KAGGLE_MODEL
-- Public Kaggle notebook that reruns a short eval subset: KAGGLE_NOTEBOOK
+- Model on Hugging Face: https://huggingface.co/Aureliolo/SQLinguist-4B
+- Training data on Hugging Face (CC BY-SA 4.0): https://huggingface.co/datasets/Aureliolo/sqlinguist-spider-multilingual
+- Model on Kaggle: https://www.kaggle.com/models/aureliolo/sqlinguist-4b
+- Public Kaggle notebook that reruns a short eval subset: https://www.kaggle.com/code/aureliolo/sqlinguist-4b-rerun
 
 The training data is about 2,500 Spider train questions, translated into nine languages plus the English original with Adaption's Adaptive Data. Every row was checked by execution. It comes to about 25,000 rows.
 
