@@ -20,7 +20,7 @@ Execution accuracy on Spider dev, 1,034 questions per language. Change is in poi
 | Italian (it), machine-translated test set | 72.1% | 76.0% | +3.9 |
 | Hindi (hi), machine-translated test set | 70.0% | 73.8% | +3.8 |
 
-Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
+Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The Change column is computed from the question counts, so it can differ by 0.1 from the difference of the rounded percentages. The English and French gains are within noise, since their 95% intervals include zero, and the other gains are not. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
 
 ## Models and data
 
@@ -28,6 +28,7 @@ Italian and Hindi questions were translated by machine and not checked by people
 - Training data on Hugging Face (CC BY-SA 4.0): https://huggingface.co/datasets/Aureliolo/sqlinguist-spider-multilingual
 - Model on Kaggle: https://www.kaggle.com/models/aureliolo/sqlinguist-4b
 - Public Kaggle notebook that reruns a short eval subset: https://www.kaggle.com/code/aureliolo/sqlinguist-4b-rerun
+- Demo page on Hugging Face Spaces: https://huggingface.co/spaces/Aureliolo/sqlinguist-demo
 
 The training data is about 2,500 Spider train questions, translated into nine languages plus the English original with Adaption's Adaptive Data. Every row was checked by execution. It comes to about 25,000 rows.
 
