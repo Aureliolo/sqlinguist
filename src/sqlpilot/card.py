@@ -6,6 +6,7 @@ Usage: sqlpilot-card BASE_JSONL TUNED_JSONL --dev-json DEV_EN --training TRAININ
        [--code-url URL] [--demo-url URL] [--notebook-url URL]
        [--adapter-subfolder NAME] [--dataset-card README] [--format-check JSONL]
        [--other-hub LABEL=HUB_ID] [--extra-citations BIB]
+       [--ablation LABEL=PATH --ablation-note LABEL=TEXT]
 TRAINING_JSON is a dict. The keys method, rank, alpha, epochs, learning_rate, steps,
 batch_size, max_length, scheduler, dropout, filters, target_modules, rows, hardware,
 platform and selection are printed when present. The optional keys source and
@@ -15,6 +16,8 @@ names a JSONL file of training rows with a db_id each (and a language where know
 relative to TRAINING_JSON's folder, checked against the dev databases. The card is
 refused when the rows are empty or share a database with dev.
 --other LABEL=PATH adds a predictions file of another model to a comparison table.
+--ablation LABEL=PATH adds an ablation model scored on the same full dev sets, and
+--ablation-note LABEL=TEXT says how it differs (one note per ablation).
 --other-hub LABEL=HUB_ID names the Hub model behind an --other label, for a link and
 its reproduce command. --format-check is the base scored in the other prompt format.
 --extra-citations is a BibTeX file added to the citations.
@@ -931,6 +934,114 @@ def _others(
     ]
 
 
+def _ablation_reading(
+    label: str,
+    found: dict[str, Difference],
+    ordered: list[str],
+    overall: Difference | None,
+) -> str:
+    above = [x for x in ordered if x in found and found[x].interval[0] > 0]
+    below = [x for x in ordered if x in found and found[x].interval[1] < 0]
+    within = [x for x in ordered if x in found and x not in above and x not in below]
+    sentences: list[str] = []
+    for names, side, word in ((above, "above", "ahead of"), (below, "below", "behind")):
+        if names:
+            plural = "intervals" if len(names) > 1 else "an interval"
+            where = _join([_name(x) for x in names])
+            sentences.append(
+                f"{NAME} is {word} {label} in {where}, with {plural} {side} zero."
+            )
+    if within:
+        noun = "changes" if len(within) > 1 else "change"
+        cause = (
+            "their intervals include" if len(within) > 1 else "its interval includes"
+        )
+        where = _join([_name(x) for x in within])
+        sentences.append(
+            f"The {noun} in {where} {_are(within)} within noise, since {cause} zero."
+        )
+    if overall:
+        low, high = (signed(x) for x in overall.interval)
+        change = signed(overall.difference)
+        lead = (
+            f"Across all human-checked languages pooled, the change is {change}"
+            f" points, with a 95% interval of [{low}, {high}]."
+        )
+        sentences.append(lead)
+    return " ".join(sentences)
+
+
+def _ablations(
+    options: CardOptions, tuned: list[Prediction], ordered: list[str]
+) -> list[str]:
+    notes = dict(options.ablation_notes)
+    machine_made = options.machine_made
+    body: list[str] = []
+    for label, predictions in options.ablations:
+        found = {d.language: d for d in compare(predictions, tuned)}
+        theirs, ours = shared(predictions, tuned)
+        human = [p for p in theirs if p["language"] not in machine_made]
+        overall = (
+            pooled(human, [p for p in ours if p["language"] not in machine_made])
+            if human
+            else None
+        )
+
+        def table(
+            names: list[str], label: str = label, found: dict[str, Difference] = found
+        ) -> list[str]:
+            return _table(
+                [
+                    "Language",
+                    "Questions",
+                    label,
+                    NAME,
+                    "Change (points)",
+                    "95% interval",
+                ],
+                [
+                    [
+                        _name(x),
+                        str(d.questions),
+                        _score(d.first_accuracy, d.questions),
+                        _score(d.second_accuracy, d.questions),
+                        *_change(d.first_accuracy, d.second_accuracy, d.interval),
+                    ]
+                    for x in names
+                    if (d := found.get(x))
+                ],
+            )
+
+        machine = [x for x in ordered if x in machine_made and x in found]
+        body += [
+            f"### Ablation: {label}",
+            "",
+            notes[label],
+            "",
+            _ablation_reading(label, found, ordered, overall),
+            f"Changes are {NAME} minus {label}, on the same full dev sets.",
+            "",
+            *table([x for x in ordered if x not in machine_made]),
+            "",
+            *(
+                [
+                    "#### Machine-translated test sets",
+                    "",
+                    (
+                        "These questions were translated by machine and not checked"
+                        " by people."
+                    ),
+                    "",
+                    *table(machine),
+                    "",
+                ]
+                if machine
+                else []
+            ),
+        ]
+    return body
+
+
 def _hardness(
     levels: list[HardnessRow],
     pooled: list[HardnessRow],
@@ -1016,6 +1127,8 @@ class CardOptions:
     other_hubs: tuple[tuple[str, str], ...] = field(default_factory=tuple)
     format_check: list[Prediction] = field(default_factory=list[Prediction])
     extra_citations: str = ""
+    ablations: tuple[tuple[str, list[Prediction]], ...] = field(default_factory=tuple)
+    ablation_notes: tuple[tuple[str, str], ...] = field(default_factory=tuple)
 
 
 def _format_check(
@@ -1094,6 +1207,7 @@ def build_card(
         "",
         *_results(differences, ordered, options, notes),
         *_others(options, full_tuned, ordered),
+        *_ablations(options, full_tuned, ordered),
         *_hardness(
             by_hardness(base, tuned, labels),
             by_hardness(human_base, human_tuned, labels, pooled=True),
@@ -1137,6 +1251,14 @@ def _other(value: str) -> tuple[str, Path]:
         msg = f"expected LABEL=PATH, got {value!r}"
         raise argparse.ArgumentTypeError(msg)
     return label, Path(path)
+
+
+def _note(value: str) -> tuple[str, str]:
+    label, _, text = value.partition("=")
+    if not label or not text:
+        msg = f"expected LABEL=TEXT, got {value!r}"
+        raise argparse.ArgumentTypeError(msg)
+    return label, text
 
 
 def _hub(value: str) -> tuple[str, str]:
@@ -1191,6 +1313,22 @@ def main(argv: list[str] | None = None) -> None:
         help="the Hub model behind an --other label (repeatable)",
     )
     _ = parser.add_argument(
+        "--ablation",
+        type=_other,
+        action="append",
+        default=[],
+        metavar="LABEL=PATH",
+        help="predictions of an ablation model on the same full dev sets (repeatable)",
+    )
+    _ = parser.add_argument(
+        "--ablation-note",
+        type=_note,
+        action="append",
+        default=[],
+        metavar="LABEL=TEXT",
+        help="how the ablation differs, one note for each --ablation label",
+    )
+    _ = parser.add_argument(
         "--format-check",
         type=Path,
         help="the base predictions scored in the other prompt format",
@@ -1214,6 +1352,13 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if unknown := [x for x, _ in args.other_hub if x not in {y for y, _ in args.other}]:
         parser.error(f"--other-hub has no matching --other: {', '.join(unknown)}")
+    named = {x for x, _ in args.ablation}
+    if unknown := [x for x, _ in args.ablation_note if x not in named]:
+        parser.error(
+            f"--ablation-note has no matching --ablation: {', '.join(unknown)}"
+        )
+    if missing := sorted(named - {x for x, _ in args.ablation_note}):
+        parser.error(f"--ablation needs an --ablation-note: {', '.join(missing)}")
     training = json.loads(args.training.read_text(encoding="utf-8"))
     rows = _train_rows(training, args.training.parent)
     base, tuned, labels = (
@@ -1243,6 +1388,8 @@ def main(argv: list[str] | None = None) -> None:
             notebook_url=args.notebook_url,
             adapter_subfolder=args.adapter_subfolder,
             other_hubs=tuple(args.other_hub),
+            ablations=tuple((label, load(path)) for label, path in args.ablation),
+            ablation_notes=tuple(args.ablation_note),
             format_check=load(args.format_check) if args.format_check else [],
             extra_citations=(
                 args.extra_citations.read_text(encoding="utf-8").strip()

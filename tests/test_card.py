@@ -919,3 +919,56 @@ def test_the_model_gets_a_citation_and_a_given_bibtex_file_is_appended(
     assert "url = {https://huggingface.co/someone/model}" in block
     assert block.rstrip().endswith("@article{omni, title = {OmniSQL}}\n```")
     assert "@article{omni" not in _run(tmp_path, {})
+
+
+def _ablation_card(languages: dict[str, tuple[int, int]]) -> str:
+    base, tuned = _pair(languages)
+    options = CardOptions(
+        ("it",),
+        "someone/data",
+        "mit",
+        "someone/model",
+        "disjoint",
+        ablations=(("English-only", base),),
+        ablation_notes=(("English-only", "Trained on English rows only."),),
+    )
+    return build_card(base, tuned, ["easy"] * 100, {}, options)
+
+
+def test_the_ablation_section_names_ahead_behind_and_within_noise() -> None:
+    card = _ablation_card({"en": (4, 2), "de": (2, 4), "fr": (3, 3), "it": (4, 2)})
+    section = card.split("### Ablation: English-only")[1].split("\n### ")[0]
+    assert "Trained on English rows only." in section
+    assert "SQLinguist-4B is ahead of English-only in English (en)" in section
+    assert "SQLinguist-4B is behind English-only in German (de)" in section
+    assert "within noise" in section
+    assert "| English (en) | 100 | 25.0% (25) | 50.0% (50) | +25.0 |" in section
+    assert section.index("English (en)") < section.index("Machine-translated")
+    assert section.index("Machine-translated") < section.index("| Italian (it)")
+
+
+def test_the_ablation_pooled_line_covers_human_checked_languages_only() -> None:
+    card = _ablation_card({"en": (4, 2), "de": (4, 2), "it": (2, 4)})
+    line = "the change is +25.0 points, with a 95% interval of ["
+    assert line in card
+
+
+def test_every_ablation_needs_a_note_and_every_note_an_ablation(
+    tmp_path: Path,
+) -> None:
+    ablation = _predictions(tmp_path / "ablation.jsonl", 5)
+    with pytest.raises(SystemExit):
+        _ = _run(tmp_path, {}, ("train_db",), "--ablation", f"Solo={ablation}")
+    with pytest.raises(SystemExit):
+        _ = _run(tmp_path, {}, ("train_db",), "--ablation-note", "Ghost=Something.")
+    card = _run(
+        tmp_path,
+        {},
+        ("train_db",),
+        "--ablation",
+        f"Solo={ablation}",
+        "--ablation-note",
+        "Solo=Fewer rows.",
+    )
+    assert "### Ablation: Solo" in card
+    assert "Fewer rows." in card
