@@ -20,7 +20,7 @@ Execution accuracy on Spider dev, 1,034 questions per language. Change is in poi
 | Italian (it), machine-translated test set | 72.1% | 76.0% | +3.9 |
 | Hindi (hi), machine-translated test set | 70.0% | 73.8% | +3.8 |
 
-Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The Change column is computed from the question counts, so it can differ by 0.1 from the difference of the rounded percentages. The English and French gains are within noise, since their 95% intervals include zero, and the other gains are not. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
+Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The Change column is computed from the question counts, so it can differ by 0.1 from the difference of the rounded percentages. The changes in English and French are within noise, since their 95% intervals include zero. Every other row has an interval above zero, not adjusted for testing ten languages. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
 
 ## Models and data
 
