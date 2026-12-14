@@ -210,6 +210,35 @@ def compare(first: list[Prediction], second: list[Prediction]) -> list[Differenc
     return results
 
 
+def pooled(first: list[Prediction], second: list[Prediction]) -> Difference:
+    """Every language as one group, with an interval that resamples whole question ids.
+
+    The McNemar p-value is nan, since one question's languages are not independent.
+    """
+    right = [
+        {(p["language"], p["id"]): p["correct"] for p in predictions}
+        for predictions in (first, second)
+    ]
+    keys = sorted(k for k in right[0] if k in right[1])
+    a = [right[0][k] for k in keys]
+    b = [right[1][k] for k in keys]
+    only = Mcnemar(
+        "all",
+        sum(x and not y for x, y in zip(a, b, strict=True)),
+        sum(y and not x for x, y in zip(a, b, strict=True)),
+        math.nan,
+    )
+    return Difference(
+        "all",
+        len(keys),
+        sum(a) / len(keys),
+        sum(b) / len(keys),
+        (sum(b) - sum(a)) / len(keys),
+        clustered_interval([i for _, i in keys], a, b),
+        only,
+    )
+
+
 def load_hardness(dev_json: Path) -> list[str]:
     """Label each item of a Spider dev file by its parsed `sql`, in file order."""
     items = json.loads(dev_json.read_text(encoding="utf-8"))

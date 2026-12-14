@@ -14,6 +14,7 @@ from sqlpilot.summary import (
     main,
     mcnemar,
     paired_interval,
+    pooled,
     shared,
     summarise,
 )
@@ -254,6 +255,22 @@ def test_pooled_hardness_interval_resamples_question_ids_across_languages() -> N
     assert row.interval == clustered_interval(ids, first, second)
     independent = paired_interval(first, second)
     assert independent[1] - independent[0] < row.interval[1] - row.interval[0]
+
+
+def test_pooled_difference_covers_every_language_with_a_clustered_interval() -> None:
+    languages = ["en", "de", "fr"]
+    base = [record(i, x, correct=i < 10) for x in languages for i in range(20)]
+    tuned = [record(i, x, correct=i < 15) for x in languages for i in range(20)]
+    found = pooled(base, tuned)
+    assert (found.questions, found.first_accuracy, found.second_accuracy) == (
+        60,
+        0.5,
+        0.75,
+    )
+    assert (found.test.only_first, found.test.only_second) == (0, 15)
+    ids = [i for _ in languages for i in range(20)]
+    expected = clustered_interval(ids, [i < 10 for i in ids], [i < 15 for i in ids])
+    assert found.interval == expected
 
 
 def test_clustered_interval_keeps_a_questions_languages_together() -> None:

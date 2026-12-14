@@ -15,11 +15,11 @@ from matplotlib.figure import Figure
 from sqlpilot.summary import (
     LEVELS,
     by_hardness,
+    compare,
     load,
     load_hardness,
     order,
     shared,
-    summarise,
 )
 
 if TYPE_CHECKING:
@@ -28,12 +28,12 @@ if TYPE_CHECKING:
     from sqlpilot.summary import Prediction
 
 # Okabe-Ito, safe for the common kinds of colour blindness.
-BASE_COLOUR = "#56B4E9"
 TUNED_COLOUR = "#D55E00"
 LEVEL_COLOURS = ("#009E73", "#F0E442", "#E69F00", "#CC79A7")
 MACHINE_HATCH = "//"
 GAP = 1.0
 GROUP_WIDTH = 0.8
+ZERO = 1e-9  # points: a change this small is drawn as a marker, not as nothing
 
 
 def positions(languages: Sequence[str], machine_made: Sequence[str]) -> list[float]:
@@ -74,37 +74,35 @@ def _frame(
 def accuracy_chart(
     base: list[Prediction], tuned: list[Prediction], machine_made: Sequence[str]
 ) -> Figure:
-    """Accuracy per language for base and tuned, with 95% interval whiskers."""
-    rows = [{r.language: r for r in summarise(p)} for p in shared(base, tuned)]
-    languages = order([x for x in rows[0] if x in rows[1]], machine_made)
+    """Tuned minus base accuracy per language, with the paired 95% interval."""
+    found = {d.language: d for d in compare(*shared(base, tuned))}
+    languages = order(list(found), machine_made)
     xs = positions(languages, machine_made)
+    values = [100 * found[x].difference for x in languages]
     figure = Figure(figsize=(9, 4.5), layout="constrained")
     axes: Any = figure.subplots()
-    width = GROUP_WIDTH / 2
-    for offset, name, colour, table in (
-        (-width / 2, "base", BASE_COLOUR, rows[0]),
-        (width / 2, "tuned", TUNED_COLOUR, rows[1]),
-    ):
-        values = [100 * table[x].accuracy for x in languages]
-        errors = [
-            [100 * table[x].accuracy - 100 * table[x].interval[0] for x in languages],
-            [100 * table[x].interval[1] - 100 * table[x].accuracy for x in languages],
-        ]
-        bars = axes.bar(
-            [x + offset for x in xs],
-            values,
-            width,
-            yerr=errors,
-            capsize=3,
-            color=colour,
-            label=name,
-        )
-        for bar, language in zip(bars, languages, strict=True):
-            if language in machine_made:
-                bar.set_hatch(MACHINE_HATCH)
-    axes.set_ylabel("execution accuracy (%)")
-    axes.set_ylim(0, 100)
-    axes.legend(loc="lower left", bbox_to_anchor=(0, 1.02), ncols=2)
+    bars = axes.bar(
+        xs,
+        values,
+        GROUP_WIDTH,
+        yerr=[
+            [
+                v - 100 * found[x].interval[0]
+                for x, v in zip(languages, values, strict=True)
+            ],
+            [
+                100 * found[x].interval[1] - v
+                for x, v in zip(languages, values, strict=True)
+            ],
+        ],
+        capsize=3,
+        color=TUNED_COLOUR,
+    )
+    for bar, language in zip(bars, languages, strict=True):
+        if language in machine_made:
+            bar.set_hatch(MACHINE_HATCH)
+    axes.axhline(0, color="black", linewidth=0.8)
+    axes.set_ylabel("tuned minus base accuracy (points)")
     _frame(figure, languages, machine_made)
     return figure
 
@@ -122,6 +120,7 @@ def hardness_chart(
     figure = Figure(figsize=(10, 4.5), layout="constrained")
     axes: Any = figure.subplots()
     width = GROUP_WIDTH / len(LEVELS)
+    zeros: list[float] = []
     for k, level in enumerate(LEVELS):
         found = {r.language: r for r in rows if r.hardness == level}
         values = [
@@ -140,8 +139,10 @@ def hardness_chart(
                 for x, value in zip(languages, values, strict=True)
             ],
         ]
+        centres = [x + (k - (len(LEVELS) - 1) / 2) * width for x in xs]
+        zeros += [c for c, v in zip(centres, values, strict=True) if abs(v) < ZERO]
         bars = axes.bar(
-            [x + (k - (len(LEVELS) - 1) / 2) * width for x in xs],
+            centres,
             values,
             width,
             yerr=errors,
@@ -153,8 +154,17 @@ def hardness_chart(
             if language in machine_made:
                 bar.set_hatch(MACHINE_HATCH)
     axes.axhline(0, color="black", linewidth=0.8)
+    if zeros:
+        _ = axes.plot(
+            zeros, [0] * len(zeros), "D", color="black", markersize=4, label="no change"
+        )
     axes.set_ylabel("tuned minus base accuracy (points)")
-    axes.legend(title="Spider hardness", loc="best")
+    axes.legend(
+        title="Spider hardness",
+        loc="upper left",
+        bbox_to_anchor=(1.01, 1),
+        borderaxespad=0,
+    )
     _frame(figure, languages, machine_made)
     return figure
 
