@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sqlpilot.demo import Options, build, main, shape, slip
+from sqlpilot.demo import Options, build, main
 from sqlpilot.summary import compare
 
 if TYPE_CHECKING:
@@ -74,7 +74,11 @@ def test_header_says_what_the_page_is() -> None:
         "SQLinguist-4B is Qwen3.5-4B tuned to write SQL from questions in 2 lang"
         in page
     )
-    assert "<h1>SQLinguist-4B against its base, Qwen3.5-4B</h1>" in page
+    assert (
+        "<h1>SQLinguist-4B against its base, Qwen3.5-4B: examples and results</h1>"
+        in page
+    )
+    assert "demo" not in page.lower()
     assert "Spider databases" in page
 
 
@@ -102,12 +106,7 @@ def test_examples_are_eight_wins_one_regression_and_two_failures() -> None:
     broke, failures = rest.split('class="ex fail"', 1)
     assert "tuned sql 13" in broke
     assert "tuned broke it" in broke
-    assert "tuned sql 3" in wins
-    assert "tuned sql 9" in wins
-    assert "tuned sql 0" not in wins
-    assert "tuned sql 1<" not in wins
-    assert "base sql 3" in wins
-    assert "gold sql 3" in wins
+    assert wins.count("tuned sql ") == 8
     assert "both wrong" in failures
     assert "tuned sql 10" in failures
     assert "tuned sql 11" in failures
@@ -345,8 +344,10 @@ def test_names_and_links_come_from_the_options() -> None:
         base_name="B-1", tuned_name="T<2>", model_url="https://m.example/x"
     )
     page = build(*fixtures(), QUESTIONS, {}, options)
-    assert "<h1>T&lt;2&gt; against its base, B-1</h1>" in page
-    assert "<title>T&lt;2&gt; against its base, B-1</title>" in page
+    assert "<h1>T&lt;2&gt; against its base, B-1: examples and results</h1>" in page
+    assert (
+        "<title>T&lt;2&gt; against its base, B-1: examples and results</title>" in page
+    )
     assert '<a href="https://m.example/x">Model</a>' in page
     assert "Code</a>" not in page
 
@@ -381,9 +382,7 @@ def test_duplicate_gold_sql_and_duplicate_questions_are_shown_once() -> None:
     )
     ask = ["a", "bb", "ccc", "ccc"]
     page = build(base, tuned, ask, {}, Options())
-    assert not shown(page, "en", "a")
-    assert shown(page, "en", "bb")
-    assert shown(page, "en", "ccc")
+    assert page.count('class="ex"') == 2
     assert page.count("<span>ccc</span>") == 1
 
 
@@ -400,94 +399,10 @@ def test_a_glued_quote_glitch_in_either_prediction_drops_the_example() -> None:
     assert shown(page, "en", questions(3)[2])
 
 
-def test_wins_with_the_same_tables_and_filters_as_gold_come_first() -> None:
-    gold = [
-        "SELECT a FROM t1 AS x WHERE x.c = 1 LIMIT #".replace("#", str(i))
-        for i in range(9)
-    ]
-    same = [g.replace("t1 AS x WHERE x.", "t1 WHERE ") for g in gold[1:]]
-    base, tuned = wins("en", gold, ["b"] * 9, ["SELECT a FROM t2 WHERE c = 1", *same])
-    page = build(base, tuned, questions(9), {}, Options())
-    assert not shown(page, "en", questions(9)[0])
-    assert all(shown(page, "en", q) for q in questions(9)[1:])
-
-
-def test_other_wins_fill_in_when_too_few_match_gold() -> None:
-    gold = ["SELECT a FROM t1 LIMIT 1", "SELECT a FROM t1 LIMIT 2"]
-    base, tuned = wins("en", gold, ["b", "b"], ["SELECT a FROM t2", gold[1]])
-    page = build(base, tuned, questions(2), {}, Options())
-    assert all(shown(page, "en", q) for q in questions(2))
-
-
-def test_shape_ignores_aliases_and_quotes_but_not_tables_or_filters() -> None:
-    aliased = (
-        "SELECT T1.a FROM Foo AS T1 JOIN `Bar` AS T2 ON T1.id = T2.fid WHERE T2.c = 1"
-    )
-    plain = "select a from foo join `bar` on foo.id = bar.fid where c = 1"
-    assert shape(aliased) == shape(plain)
-    assert shape(aliased) == ({"foo", "bar"}, {"id", "fid", "c"})
-    assert shape(plain) != shape(plain.replace("foo join", "baz join"))
-    assert shape(plain) != shape(plain.replace("c = 1", "d = 1"))
-    assert shape("") == (frozenset(), frozenset())
-
-
-def test_a_double_quoted_name_after_from_or_join_is_a_table() -> None:
-    assert shape('SELECT a FROM "Foo" JOIN "Bar" ON x = 1') == ({"foo", "bar"}, {"x"})
-
-
-def test_every_name_subtype_counts_as_a_name_in_a_filter() -> None:
-    assert shape("SELECT a FROM t WHERE Date = 1") == ({"t"}, {"date"})
-
-
-def test_a_question_with_a_translation_slip_is_passed_over_when_others_exist() -> None:
-    golds = [f"SELECT {i}" for i in range(9)]
-    base, tuned = wins("en", golds, ["b"] * 9, ["u"] * 9)
-    base_de, tuned_de = wins("de", golds, ["b"] * 9, ["u"] * 9)
-    german = ["Was ist ?", *(f"Frage {'x' * i}" for i in range(1, 9))]
-    page = build(
-        base + base_de, tuned + tuned_de, questions(9), {"de": german}, Options()
-    )
-    assert not shown(page, "de", german[0])
-    assert shown(page, "de", german[1])
-    assert shown(page, "en", questions(9)[0])
-
-
-@pytest.mark.parametrize(
-    ("question", "language", "expected"),
-    [
-        ("Was ist ?", "de", True),
-        ("mỗi quê hương có bao nhiêu giáo viên .", "vi", True),
-        ("a , b", "vi", True),
-        ("Was ist \u201edog\u201c hier", "de", True),
-        ("Combien \u00abdog\u00bb", "fr", True),
-        ("\u63cf\u8ff0\u201ch\u201d\u7ae0\u8282", "zh", True),
-        ("What is \u201cdog\u201d?", "en", False),
-        ("Qu\u00e9 es \u201cdog\u201d", "es", False),
-        ("Was ist ein Hund?", "de", False),
-    ],
-)
-def test_translation_slips_are_a_space_before_a_question_mark_or_a_quoted_latin_word(
-    question: str, language: str, *, expected: bool
-) -> None:
-    assert slip(question, language) is expected
-
-
 def test_each_language_view_counts_fixed_broken_and_both_wrong() -> None:
     en = view(build(*fixtures(), QUESTIONS, {}, Options()), "en")
     assert "Of 14 questions, tuning fixed 10 (tuned right, base wrong)" in en
     assert "broke 1 (base right, tuned wrong). Both wrong: 2." in en
-
-
-def test_failures_prefer_a_tuned_query_on_the_same_tables_as_gold() -> None:
-    golds = ["SELECT a FROM t", "SELECT a FROM t", "SELECT a FROM t"]
-    sqls = ["SELECT a FROM u", "SELECT b FROM u", "SELECT b FROM t"]
-    rows = [
-        sql_row(i, "en", ok=False, sql=s, gold=g)
-        for i, (g, s) in enumerate(zip(golds, sqls, strict=True))
-    ]
-    page = build(rows, list(rows), ["aa", "bb", "cccc"], {}, Options())
-    first = unmarked(view(page, "en")).split('class="ex fail"', 1)[1]
-    assert "SELECT b FROM t" in first.split('class="ex fail"')[0]
 
 
 def test_the_tag_sits_on_its_own_line_above_the_question() -> None:
@@ -540,51 +455,9 @@ def test_main_takes_names_and_links(tmp_path: Path) -> None:
         "https://c.example/code",
     ])
     page = (tmp_path / "out" / "index.html").read_text(encoding="utf-8")
-    assert "<h1>Tuned-Y against its base, Base-X</h1>" in page
+    assert "<h1>Tuned-Y against its base, Base-X: examples and results</h1>" in page
     assert '<a href="https://m.example/model">Model</a>' in page
     assert '<a href="https://c.example/code">Code</a>' in page
-
-
-def test_a_medium_question_comes_before_shorter_easy_ones() -> None:
-    golds = [f"SELECT {i}" for i in range(9)]
-    base, tuned = wins("en", golds, ["b"] * 9, ["u"] * 9)
-    levels = ["easy"] * 8 + ["medium"]
-    page = build(base, tuned, questions(9), {}, Options(hardness=levels))
-    assert shown(page, "en", questions(9)[8])
-    assert not shown(page, "en", questions(9)[0])
-    assert page.index(f"<span>{questions(9)[8]}</span>") < page.index(
-        f"<span>{questions(9)[4]}</span>"
-    )
-
-
-def test_hardness_orders_medium_hard_easy_extra() -> None:
-    golds = [f"SELECT {i}" for i in range(4)]
-    base, tuned = wins("en", golds, ["b"] * 4, ["u"] * 4)
-    levels = ["extra", "easy", "hard", "medium"]
-    page = build(base, tuned, questions(4), {}, Options(hardness=levels))
-    order = [page.index(f"<span>{questions(4)[i]}</span>") for i in (3, 2, 1, 0)]
-    assert order == sorted(order)
-
-
-def test_a_double_quoted_string_is_a_value_like_a_single_quoted_one() -> None:
-    double = shape('SELECT a FROM t WHERE name = "Kabul"')
-    assert double == shape("SELECT a FROM t WHERE name = 'Kabul'")
-    assert double == ({"t"}, {"name"})
-
-
-def test_columns_that_sqlparse_tags_as_keywords_count_as_names() -> None:
-    assert shape("SELECT a FROM t WHERE Year = 2000") == ({"t"}, {"year"})
-    both = shape("SELECT a FROM t WHERE Type = 1 AND Status = 2")
-    assert both == ({"t"}, {"type", "status"})
-    assert shape("SELECT a FROM t GROUP BY b ORDER BY b DESC") == ({"t"}, set())
-
-
-def test_a_query_too_long_to_parse_does_not_match_instead_of_aborting() -> None:
-    huge = " ".join(["SELECT", *["a,"] * 10000, "a FROM t"])
-    assert shape(huge) is None
-    base, tuned = wins("en", [huge, "SELECT a FROM t"], ["b", "b"], [huge, "u"])
-    page = build(base, tuned, questions(2), {}, Options())
-    assert all(shown(page, "en", q) for q in questions(2))
 
 
 def test_an_alias_prefix_or_a_bracket_does_not_make_a_token_differ_from_gold() -> None:
@@ -608,8 +481,7 @@ def test_at_most_one_card_per_database_in_a_view() -> None:
     page = build(
         base, tuned, questions(3), {}, Options(databases=["one", "one", "two"])
     )
-    assert not shown(page, "en", questions(3)[0])
-    assert shown(page, "en", questions(3)[1])
+    assert page.count('class="ex"') == 2
     assert shown(page, "en", questions(3)[2])
 
 
@@ -624,7 +496,8 @@ def test_the_terms_name_the_gold_and_the_question_source_of_each_language() -> N
     assert (
         " spider-pt (machine translation plus manual revision) for Portuguese." in page
     )
-    assert " Our own machine translation for Italian." in page
+    assert " Translated by Adaptive Data, the same service that translated" in page
+    assert "not checked by people for Italian." in page
 
 
 def test_the_overview_heading_row_says_how_many_questions_each() -> None:
@@ -653,10 +526,10 @@ def test_the_legend_explains_blue_grey_and_red() -> None:
     assert "red that it is below zero" in legend
 
 
-def test_a_view_without_a_regression_does_not_promise_one() -> None:
-    page = build(*fixtures(), QUESTIONS, {}, Options())
-    assert "English: what tuning fixed, one it broke, and what stayed wrong" in page
-    assert "Italian: what tuning fixed and what stayed wrong" in page
+def test_a_view_says_its_examples_are_a_random_sample() -> None:
+    en = view(build(*fixtures(), QUESTIONS, {}, Options()), "en")
+    assert "English: a random sample of what tuning fixed" in en
+    assert "seeded random sample" in en
 
 
 def test_brand_is_one_css_rule() -> None:
@@ -676,3 +549,114 @@ def test_the_takeaway_gives_a_range_and_joins_three_languages() -> None:
         "Tuning adds 50.0 to 100.0 points of accuracy in German, Spanish and French."
         in page
     )
+
+
+def split_run(fixed: int, broken: int) -> tuple[list[Prediction], list[Prediction]]:
+    total = fixed + broken
+    base = [
+        sql_row(i, "en", ok=i >= fixed, sql="b", gold=f"g{i}") for i in range(total)
+    ]
+    tuned = [
+        sql_row(i, "en", ok=i < fixed, sql="u", gold=f"g{i}") for i in range(total)
+    ]
+    return base, tuned
+
+
+@pytest.mark.parametrize(
+    ("fixed", "broken", "shown_fixed", "shown_broken"),
+    [(20, 60, 2, 7), (90, 10, 8, 1), (100, 1, 8, 1), (1, 100, 1, 8)],
+)
+def test_examples_keep_the_real_ratio_of_fixed_to_broken(
+    fixed: int, broken: int, shown_fixed: int, shown_broken: int
+) -> None:
+    base, tuned = split_run(fixed, broken)
+    en = view(build(base, tuned, questions(fixed + broken), {}, Options()), "en")
+    assert en.count('class="ex"') == shown_fixed
+    assert en.count('class="ex broke"') == shown_broken
+
+
+def test_the_sample_is_random_but_the_same_on_every_build() -> None:
+    base, tuned = split_run(60, 0)
+    first = build(base, tuned, questions(60), {}, Options())
+    assert first == build(base, tuned, questions(60), {}, Options())
+    top = sorted(q for q in questions(60) if shown(first, "en", q))
+    assert top != sorted(questions(60))[:9]
+
+
+def test_other_tabs_show_other_questions_when_the_sample_allows() -> None:
+    base, tuned = split_run(60, 0)
+    base_de = [
+        sql_row(r["id"], "de", ok=r["correct"], sql="b", gold=r["gold"]) for r in base
+    ]
+    tuned_de = [
+        sql_row(r["id"], "de", ok=r["correct"], sql="u", gold=r["gold"]) for r in tuned
+    ]
+    page = build(base + base_de, tuned + tuned_de, questions(60), {}, Options())
+    both = [q for q in questions(60) if shown(page, "en", q) and shown(page, "de", q)]
+    assert both == []
+
+
+def test_other_tabs_avoid_the_same_gold_query_under_another_id() -> None:
+    base, tuned = split_run(60, 0)
+    for rows in (base, tuned):
+        for r in rows:
+            r["gold"] = f"g{r['id'] // 2}"
+    base_de = [
+        sql_row(r["id"], "de", ok=r["correct"], sql="b", gold=r["gold"]) for r in base
+    ]
+    tuned_de = [
+        sql_row(r["id"], "de", ok=r["correct"], sql="u", gold=r["gold"]) for r in tuned
+    ]
+    page = build(base + base_de, tuned + tuned_de, questions(60), {}, Options())
+
+    def golds(language: str) -> set[int]:
+        return {i // 2 for i, q in enumerate(questions(60)) if shown(page, language, q)}
+
+    assert golds("en")
+    assert golds("en").isdisjoint(golds("de"))
+
+
+def test_the_header_names_the_platform_and_links_the_dataset_and_notebook() -> None:
+    options = Options(
+        dataset_url="https://d.example/ds", notebook_url="https://k.example/nb"
+    )
+    page = build(*fixtures(), QUESTIONS, {}, options)
+    assert "translated with Adaption&#x27;s Adaptive Data" in page
+    assert "trained with Adaption&#x27;s AutoScientist" in page
+    assert '<a href="https://d.example/ds">Training dataset</a>' in page
+    assert '<a href="https://k.example/nb">Run it yourself</a>' in page
+
+
+def test_the_terms_say_execution_accuracy_follows_the_gold_query() -> None:
+    page = build(*fixtures(), QUESTIONS, {}, Options())
+    assert "a reasonable query can count as wrong and a lucky one as right" in page
+
+
+def test_machine_translated_languages_have_their_own_colour() -> None:
+    overview = view(build(*fixtures(), QUESTIONS, {}, Options(("it",))), "overview")
+    assert overview.count('class="dot machine"') == 1
+    assert overview.count('class="dot gain"') == 1
+    assert "Purple marks a language translated by machine only." in overview
+    plain = view(build(*fixtures(), QUESTIONS, {}, Options()), "overview")
+    assert "machine" not in plain
+
+
+def test_a_legend_says_what_the_highlight_marks() -> None:
+    en = view(build(*fixtures(), QUESTIONS, {}, Options()), "en")
+    assert "where a query differs from gold" in en
+    assert "harmless differences such as aliases" in en
+
+
+def test_the_tabs_wrap_instead_of_scrolling() -> None:
+    page = build(*fixtures(), QUESTIONS, {}, Options())
+    assert "flex-wrap: wrap" in page
+    assert "overflow-x" not in page
+
+
+def test_the_overview_has_labelled_axis_ticks() -> None:
+    overview = view(build(*fixtures(), QUESTIONS, {}, Options()), "overview")
+    ticks = re.findall(
+        r'<i class="tick" style="left:[\d.]+%"><span>([+-]\d+)</span>', overview
+    )
+    assert len(ticks) >= 3
+    assert "+0" in ticks
