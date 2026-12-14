@@ -362,7 +362,7 @@ def _view(
     predictions: tuple[dict[int, Prediction], dict[int, Prediction]],
     texts: tuple[Sequence[str], Sequence[str]],
     options: Options,
-    taken: set[int],
+    taken: set[str],
 ) -> str:
     base, tuned = predictions
     questions, english = texts
@@ -396,13 +396,15 @@ def _view(
     def pick(ids: list[int], count: int, tag: str) -> str:
         cards: list[str] = []
         shuffled = rng.sample(ids, len(ids))
-        for i in sorted(filter(clean, shuffled), key=lambda i: i in taken):
+        for i in sorted(
+            filter(clean, shuffled), key=lambda i: _norm(tuned[i]["gold"]) in taken
+        ):
             keys = {("gold", _norm(tuned[i]["gold"])), ("question", _norm(text(i)))}
             if i < len(options.databases) and options.databases[i]:
                 keys.add(("database", options.databases[i]))
             if len(cards) < count and not keys & seen:
                 seen.update(keys)
-                taken.add(i)
+                taken.add(_norm(tuned[i]["gold"]))
                 cards.append(card(i, tag))
         return "".join(cards)
 
@@ -501,7 +503,7 @@ def build(
         f'<a href="#{_text(n)}">{_text(_tab(n, machine_made))}</a>' for n in names
     )
     rules = "".join(RULE.replace("N", n) for n in names[1:])
-    taken: set[int] = set()
+    taken: set[str] = set()
     views = [
         "".join([
             f'<section class="view" id="{_text(d.language)}">',

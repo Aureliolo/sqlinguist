@@ -596,6 +596,26 @@ def test_other_tabs_show_other_questions_when_the_sample_allows() -> None:
     assert both == []
 
 
+def test_other_tabs_avoid_the_same_gold_query_under_another_id() -> None:
+    base, tuned = split_run(60, 0)
+    for rows in (base, tuned):
+        for r in rows:
+            r["gold"] = f"g{r['id'] // 2}"
+    base_de = [
+        sql_row(r["id"], "de", ok=r["correct"], sql="b", gold=r["gold"]) for r in base
+    ]
+    tuned_de = [
+        sql_row(r["id"], "de", ok=r["correct"], sql="u", gold=r["gold"]) for r in tuned
+    ]
+    page = build(base + base_de, tuned + tuned_de, questions(60), {}, Options())
+
+    def golds(language: str) -> set[int]:
+        return {i // 2 for i, q in enumerate(questions(60)) if shown(page, language, q)}
+
+    assert golds("en")
+    assert golds("en").isdisjoint(golds("de"))
+
+
 def test_the_header_names_the_platform_and_links_the_dataset_and_notebook() -> None:
     options = Options(
         dataset_url="https://d.example/ds", notebook_url="https://k.example/nb"
