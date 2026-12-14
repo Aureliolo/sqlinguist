@@ -977,7 +977,11 @@ def _ablations(
     notes = dict(options.ablation_notes)
     machine_made = options.machine_made
     body: list[str] = []
+    keys = {(p["language"], p["id"]) for p in tuned}
     for label, predictions in options.ablations:
+        if {(p["language"], p["id"]) for p in predictions} != keys:
+            msg = f"ablation {label} must answer exactly the tuned questions"
+            raise ValueError(msg)
         found = {d.language: d for d in compare(predictions, tuned)}
         theirs, ours = shared(predictions, tuned)
         human = [p for p in theirs if p["language"] not in machine_made]

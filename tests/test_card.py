@@ -4,6 +4,7 @@ import json
 import re
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import sys
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -945,6 +946,24 @@ def test_the_ablation_section_names_ahead_behind_and_within_noise() -> None:
     assert "| English (en) | 100 | 25.0% (25) | 50.0% (50) | +25.0 |" in section
     assert section.index("English (en)") < section.index("Machine-translated")
     assert section.index("Machine-translated") < section.index("| Italian (it)")
+
+
+def test_an_ablation_must_cover_the_same_questions_as_the_tuned_file() -> None:
+    base, tuned = _pair({"en": (4, 2), "de": (4, 2)})
+    options = CardOptions(
+        ("it",),
+        "someone/data",
+        "mit",
+        "someone/model",
+        "disjoint",
+        ablations=(("A", [p for p in base if p["language"] != "de"]),),
+        ablation_notes=(("A", "Note."),),
+    )
+    with pytest.raises(ValueError, match="exactly the tuned questions"):
+        _ = build_card(base, tuned, ["easy"] * 100, {}, options)
+    short = replace(options, ablations=(("A", base[:10] + base[100:]),))
+    with pytest.raises(ValueError, match="exactly the tuned questions"):
+        _ = build_card(base, tuned, ["easy"] * 100, {}, short)
 
 
 def test_the_ablation_pooled_line_covers_human_checked_languages_only() -> None:
