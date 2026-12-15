@@ -444,6 +444,45 @@ def test_other_models_are_compared_on_their_shared_questions_with_sizes() -> Non
     assert "Compared with other models" not in _card({"en": (4, 2)})
 
 
+def _versus_card(others: list[Prediction], base_every: int = 2) -> str:
+    base, tuned = _pair({"en": (4, base_every)})
+    options = CardOptions(
+        ("it",),
+        "someone/data",
+        "mit",
+        "someone/model",
+        "disjoint",
+        others=(("OmniSQL-7B", others),),
+    )
+    return build_card(base, tuned, ["easy"] * 100, {}, options)
+
+
+def test_the_comparison_sentence_sits_after_the_results_and_follows_the_intervals() -> (
+    None
+):
+    slow = _answers({"en": range(100)}, 2)
+    for p in slow:
+        p["seconds"] = 4.0
+    card = _versus_card(slow)
+    sentence = (
+        "On English, SQLinguist-4B (4B) is level with OmniSQL-7B (7B), within noise"
+        " (+0.0 points), and answers about 4 times faster."
+    )
+    assert sentence in card
+    assert card.index("(accuracy.png)") < card.index(sentence)
+    assert card.index(sentence) < card.index("### Compared with other models")
+    assert "On English" not in _card({"en": (4, 2)})
+
+
+def test_the_comparison_sentence_claims_a_lead_only_with_an_interval_above_zero() -> (
+    None
+):
+    weak = _answers({"en": range(100)}, 20)
+    assert "is ahead of OmniSQL-7B (7B) (+" in _versus_card(weak)
+    strong = _answers({"en": range(100)}, 1)
+    assert "is behind OmniSQL-7B (7B) (" in _versus_card(strong, 20)
+
+
 def test_a_lower_case_size_in_a_label_gets_the_larger_than_sentence(
     tmp_path: Path,
 ) -> None:
