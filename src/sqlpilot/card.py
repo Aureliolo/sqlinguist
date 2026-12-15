@@ -7,6 +7,7 @@ Usage: sqlpilot-card BASE_JSONL TUNED_JSONL --dev-json DEV_EN --training TRAININ
        [--adapter-subfolder NAME] [--dataset-card README] [--format-check JSONL]
        [--other-hub LABEL=HUB_ID] [--extra-citations BIB]
        [--ablation LABEL=PATH --ablation-note LABEL=TEXT] [--bird LABEL=PATH]
+       [--bird-dev DEV_JSON --bird-overlap DB_ID] [--bird-trained]
 TRAINING_JSON is a dict. The keys method, rank, alpha, epochs, learning_rate, steps,
 batch_size, max_length, scheduler, dropout, filters, target_modules, rows, hardware,
 platform and selection are printed when present. The optional keys source and
@@ -20,6 +21,10 @@ refused when the rows are empty or share a database with dev.
 --ablation-note LABEL=TEXT says how it differs (one note per ablation).
 --bird LABEL=PATH adds a BIRD dev predictions file as one row of a separate BIRD
 section. BIRD rows never enter the pooled or per-language numbers.
+--bird-overlap DB_ID (repeatable, needs --bird-dev, the BIRD dev.json whose order the
+prediction ids follow) names dev databases the training data touched, and each BIRD
+row then also shows accuracy without them. --bird-trained says the tuned model was
+trained on the filtered BIRD train set.
 --other-hub LABEL=HUB_ID names the Hub model behind an --other label, for a link and
 its reproduce command. --format-check is the base scored in the other prompt format.
 --extra-citations is a BibTeX file added to the citations.
@@ -38,7 +43,7 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-from sqlpilot.pilot import BIRD, MODEL_ID, SYSTEM_PROMPT, build_prompt, hub_id
+from sqlpilot.pilot import BIRD, MODEL_ID, SYSTEM_PROMPT, build_prompt, hub_id, read_dev
 from sqlpilot.release import DEV_NAMES
 from sqlpilot.spiderdata import db_ids_of
 from sqlpilot.summary import (
@@ -328,6 +333,8 @@ def _front_matter(
         "- text-to-sql",
         "- sql",
         "- multilingual",
+        "- adaption",
+        "- autoscientist",
         *(["- lora"] if adapter else []),
         "pipeline_tag: text-generation",
         f"library_name: {'peft' if adapter else 'transformers'}",
@@ -409,7 +416,7 @@ def _usage(options: CardOptions, training: dict[str, Any]) -> list[str]:
         "",
         "",
         "def schema_of(db_path):",
-        '    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)',
+        '    db = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)',
         '    rows = db.execute("SELECT sql FROM sqlite_master"',
         "                      \" WHERE type = 'table' AND sql IS NOT NULL\")",
         '    return "\\n\\n".join(sql for (sql,) in rows).replace("\\r\\n", "\\n")',
@@ -1016,6 +1023,13 @@ BIRD_NOTE = (
     " question evidence as the hint, and a prediction is correct when it returns the"
     " same set of rows as the gold query."
 )
+BIRD_TRAINED_NOTE = (
+    "BIRD has larger, messier real-world style databases than Spider. SQLinguist-4B was"
+    " trained on the filtered BIRD train set (birdsql/bird23-train-filtered), with the"
+    " hints kept in English. OmniSQL was trained on BIRD train. Each model got the"
+    " question evidence as the hint, and a prediction is correct when it returns the"
+    " same set of rows as the gold query."
+)
 
 
 def _bird(options: CardOptions) -> list[str]:
@@ -1028,11 +1042,14 @@ def _bird(options: CardOptions) -> list[str]:
     if len({frozenset(p["id"] for p in rows) for rows in bird_only}) > 1:
         msg = "BIRD files answered different questions"
         raise ValueError(msg)
+    overlap = set(options.bird_overlap)
+    kept = {i for i, db in enumerate(options.bird_db_ids) if db not in overlap}
     lines = [
         [
             label,
             str(len(rows)),
             _score(accuracy, len(rows)),
+            *([_score(*_without(rows, kept))] if overlap else []),
             f"[{percent(low)}, {percent(high)}]",
             _seconds(rows, BIRD),
         ]
@@ -1041,17 +1058,44 @@ def _bird(options: CardOptions) -> list[str]:
         for accuracy in [sum(p["correct"] for p in rows) / len(rows)]
         for low, high in [accuracy_interval([p["correct"] for p in rows])]
     ]
+    ids = sorted(p["id"] for p in bird_only[0])
+    dropped = len(ids) - sum(i in kept for i in ids)
     return [
         "### BIRD dev (English)",
         "",
-        BIRD_NOTE,
+        BIRD_TRAINED_NOTE if options.bird_trained else BIRD_NOTE,
+        *(
+            [
+                "",
+                (
+                    "Accuracy without overlap leaves out the dev databases"
+                    f" {', '.join(sorted(overlap))}"
+                    f" ({dropped:,} of {len(ids):,} questions),"
+                    " which the training data of a model touched."
+                ),
+            ]
+            if overlap
+            else []
+        ),
         "",
         *_table(
-            ["Model", "Questions", "Accuracy", "95% interval", "Seconds per question"],
+            [
+                "Model",
+                "Questions",
+                "Accuracy",
+                *(["Accuracy without overlap"] if overlap else []),
+                "95% interval",
+                "Seconds per question",
+            ],
             lines,
         ),
         "",
     ]
+
+
+def _without(rows: list[Prediction], kept: set[int]) -> tuple[float, int]:
+    left = [p["correct"] for p in rows if p["id"] in kept]
+    return sum(left) / len(left), len(left)
 
 
 def ablation_reading(
@@ -1258,6 +1302,9 @@ class CardOptions:
     ablations: tuple[tuple[str, list[Prediction]], ...] = field(default_factory=tuple)
     ablation_notes: tuple[tuple[str, str], ...] = field(default_factory=tuple)
     bird: tuple[tuple[str, list[Prediction]], ...] = field(default_factory=tuple)
+    bird_overlap: tuple[str, ...] = ()
+    bird_db_ids: tuple[str, ...] = ()
+    bird_trained: bool = False
 
 
 def _format_check(
@@ -1468,6 +1515,23 @@ def main(argv: list[str] | None = None) -> None:
         help="predictions of a model on BIRD dev (repeatable)",
     )
     _ = parser.add_argument(
+        "--bird-overlap",
+        action="append",
+        default=[],
+        metavar="DB_ID",
+        help="a BIRD dev database the training data touched (repeatable)",
+    )
+    _ = parser.add_argument(
+        "--bird-dev",
+        type=Path,
+        help="BIRD dev.json, in the order of the prediction ids",
+    )
+    _ = parser.add_argument(
+        "--bird-trained",
+        action="store_true",
+        help="say the tuned model was trained on the filtered BIRD train set",
+    )
+    _ = parser.add_argument(
         "--format-check",
         type=Path,
         help="the base predictions scored in the other prompt format",
@@ -1489,6 +1553,8 @@ def main(argv: list[str] | None = None) -> None:
         help="the dataset README whose front matter names the data licence",
     )
     args = parser.parse_args(argv)
+    if args.bird_overlap and not (args.bird and args.bird_dev):
+        parser.error("--bird-overlap needs --bird and --bird-dev")
     if unknown := [x for x, _ in args.other_hub if x not in {y for y, _ in args.other}]:
         parser.error(f"--other-hub has no matching --other: {', '.join(unknown)}")
     for flag, pairs in (
@@ -1537,6 +1603,13 @@ def main(argv: list[str] | None = None) -> None:
             ablations=tuple((label, load(path)) for label, path in args.ablation),
             ablation_notes=tuple(args.ablation_note),
             bird=tuple((label, load(path)) for label, path in args.bird),
+            bird_overlap=tuple(args.bird_overlap),
+            bird_db_ids=(
+                tuple(x["db_id"] for x in read_dev(args.bird_dev))
+                if args.bird_dev
+                else ()
+            ),
+            bird_trained=args.bird_trained,
             format_check=load(args.format_check) if args.format_check else [],
             extra_citations=(
                 args.extra_citations.read_text(encoding="utf-8").strip()

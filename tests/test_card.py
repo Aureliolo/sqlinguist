@@ -111,6 +111,7 @@ def test_front_matter_for_a_full_model_and_for_an_adapter(tmp_path: Path) -> Non
     assert "library_name: transformers" in head
     assert "lora" not in head
     assert "pipeline_tag: text-generation" in head
+    assert "- adaption\n- autoscientist\n" in head
     assert '- "en"\n- "de"\n- "it"\n' in head
     assert "value: 50.0" in head
     adapter = _run(tmp_path, {}, ("train_db",), "--adapter").split("---")[1]
@@ -944,7 +945,7 @@ def test_optional_training_keys_are_printed_when_given(tmp_path: Path) -> None:
 
 def test_the_snippet_opens_the_database_read_only_with_a_worked_example() -> None:
     card = _card({"en": (4, 2)})
-    assert 'sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)' in card
+    assert 'sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)' in card
     assert "concert_singer" in card
     assert '"How many singers do we have?"' in card
     assert "SELECT count(*) FROM singer" in card
@@ -1137,3 +1138,32 @@ def test_bird_rows_get_their_own_section_and_stay_out_of_the_spider_numbers() ->
     assert "bird" not in card.split("### BIRD dev (English)")[0].lower().replace(
         "bird dev", ""
     )
+
+
+def test_bird_overlap_adds_accuracy_without_the_named_databases() -> None:
+    bird = _answers({"bird": range(40)}, 4)
+    options = replace(
+        _options(),
+        bird=(("OmniSQL-7B", bird),),
+        bird_overlap=("formula_1",),
+        bird_db_ids=tuple("formula_1" if i < 10 else "other" for i in range(40)),
+    )
+    card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
+    assert "| Accuracy without overlap |" in card
+    assert "| 23.3% (7) |" in card
+    assert "formula_1 (10 of 40 questions)" in card
+    assert "Accuracy without overlap" not in _card({"en": (4, 2)})
+
+
+def test_bird_trained_changes_the_training_sentence() -> None:
+    bird = _answers({"bird": range(40)}, 4)
+    options = replace(_options(), bird=(("OmniSQL-7B", bird),), bird_trained=True)
+    card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
+    assert "never trained on BIRD" not in card
+    assert "birdsql/bird23-train-filtered" in card
+    assert "hints kept in English" in card
+
+
+def test_bird_overlap_needs_bird_predictions_and_dev() -> None:
+    with pytest.raises(SystemExit):
+        main(["a", "b", "--bird-overlap", "formula_1"])
