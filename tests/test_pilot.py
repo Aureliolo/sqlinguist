@@ -23,6 +23,7 @@ from sqlpilot.pilot import (
     extract_sql,
     fetch,
     limit_questions,
+    load_bird,
     load_questions,
     main,
     run,
@@ -928,3 +929,59 @@ def test_limit_keeps_the_same_seeded_indices_in_every_language(db: Path) -> None
     assert by_language["en"] != list(range(20))
     assert limit_questions(many, 20) == kept
     assert limit_questions(many, 500) == many
+
+
+def write_bird(root: Path, db: Path) -> Path:
+    folder = root / "bird" / "dev_databases" / "dev_databases" / "shop"
+    folder.mkdir(parents=True)
+    _ = (folder / "shop.sqlite").write_bytes(db.read_bytes())
+    items = [
+        {"question_id": i, "db_id": "shop", "question": f"question {i}",
+         "evidence": f"hint {i}" if i else "", "SQL": "SELECT name FROM singer"}
+        for i in range(2)
+    ]  # fmt: skip
+    _ = (root / "bird" / "dev.json").write_text(json.dumps(items), encoding="utf-8")
+    return root / "bird"
+
+
+def test_bird_questions_find_their_database_under_the_mount_and_carry_evidence(
+    tmp_path: Path, db: Path
+) -> None:
+    loaded = load_bird(write_bird(tmp_path, db))
+    assert [(q.language, q.id, q.evidence) for q in loaded] == [
+        ("bird", 0, ""),
+        ("bird", 1, "hint 1"),
+    ]
+    assert loaded[0].db_path.name == "shop.sqlite"
+    assert "Hint: hint 1\n" in build_prompt("s", "q", "hint 1")
+    assert "Hint: None\n" in build_prompt("s", "q")
+
+
+def test_a_bird_run_hints_with_evidence_and_scores_by_row_set(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    seen: list[str] = []
+
+    def generate(prompts: list[str]) -> list[str]:
+        seen.extend(prompts)
+        return [
+            "```sql\nSELECT DISTINCT name FROM singer ORDER BY name DESC\n```"
+        ] * len(prompts)
+
+    def fake_generator(
+        model: Path | None, *, single_turn: bool, hub_model: str | None
+    ) -> Callable[[list[str]], list[str]]:
+        assert (model, single_turn, hub_model) == (None, False, None)
+        return generate
+
+    monkeypatch.setattr("sqlpilot.pilot.Generator", fake_generator)
+    out = tmp_path / "out"
+    main(["--bird", str(write_bird(tmp_path, db)), "--output", str(out)])
+    rows = [
+        json.loads(line)
+        for line in (out / "predictions-base.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert [(r["language"], r["correct"]) for r in rows] == [("bird", True)] * 2
+    assert any("Hint: hint 1\n" in p for p in seen)
+    with pytest.raises(FileNotFoundError):
+        main(["--bird", str(tmp_path / "missing"), "--output", str(out)])

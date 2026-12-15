@@ -61,6 +61,14 @@ def _interval(samples: list[float]) -> tuple[float, float]:
     return ordered[round(0.025 * last)], ordered[round(0.975 * last)]
 
 
+def accuracy_interval(outcomes: Sequence[bool]) -> tuple[float, float]:
+    """Bootstrap 95% interval of the accuracy of one model."""
+    rng = random.Random(SEED)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - resampling, not security
+    size = len(outcomes)
+    draws = (rng.choices(outcomes, k=size) for _ in range(RESAMPLES))
+    return _interval([sum(draw) / size for draw in draws])
+
+
 def summarise(predictions: list[Prediction]) -> list[LanguageSummary]:
     """Summarise each language over the question ids that every language answered."""
     languages = list(dict.fromkeys(p["language"] for p in predictions))

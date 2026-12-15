@@ -1,7 +1,8 @@
 """Push the pilot as a Kaggle kernel on a T4 with internet, and pull its output.
 
 Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH | --hub-model ID]
-                         [--languages en,de] [--extra LANG=PATH] [--resume PATH]
+                         [--languages en,de] [--bird PATH] [--extra LANG=PATH]
+                         [--resume PATH]
                          [--single-turn] [--limit N] [--slug SLUG] [--public]
        pilot-kaggle pull --user NAME --out DIR [--slug SLUG]
 Needs KAGGLE_API_TOKEN in the environment.
@@ -31,7 +32,7 @@ KAGGLE = str(Path(sys.executable).parent / "kaggle")
 HINT = "Set MSYS_NO_PATHCONV=1 when running from Git Bash."
 REWRITTEN = re.compile(r"[A-Za-z]:[\\/].*kaggle[\\/]")
 MAIN_CALL = "    main()\n"
-IMPORT_LINE = "from sqlpilot.execacc import execution_match\n"
+IMPORT_LINE = "from sqlpilot.execacc import bird_match, execution_match\n"
 
 
 def preamble() -> str:
@@ -123,6 +124,7 @@ def pilot_args(args: argparse.Namespace) -> list[str]:
         "--model": args.model,
         "--hub-model": args.hub_model,
         "--languages": args.languages,
+        "--bird": args.bird,
         "--resume": args.resume,
         "--limit": None if args.limit is None else str(args.limit),
     }
@@ -141,6 +143,7 @@ def kernel_path_errors(args: argparse.Namespace) -> list[str]:
     given = [
         ("--model", args.model),
         ("--resume", args.resume),
+        ("--bird", args.bird),
         *(("--extra", x.partition("=")[2]) for x in extra if "=" in x),
     ]
     return errors + [
@@ -163,6 +166,7 @@ def main(argv: list[str] | None = None) -> None:
         "--hub-model", type=hub_id, help="Hugging Face causal LM id"
     )
     _ = push.add_argument("--languages")
+    _ = push.add_argument("--bird", help="kernel path of the BIRD dev folder")
     _ = push.add_argument("--extra", action="append", default=[], help="LANG=PATH")
     _ = push.add_argument("--resume", help="kernel path of a partial predictions file")
     _ = push.add_argument(

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sqlpilot.execacc import execution_match
+from sqlpilot.execacc import bird_match, execution_match
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -104,3 +104,16 @@ def test_the_official_year_of_curdate_rewrite_is_applied(db: Path) -> None:
 def test_a_gold_query_that_fails_is_an_error(db: Path) -> None:
     with pytest.raises(ValueError, match="gold"):
         _ = execution_match(db, "SELECT 1", "SELECT * FROM nowhere")
+
+
+def test_bird_counts_a_result_as_a_set_of_rows(db: Path) -> None:
+    gold = "SELECT age FROM singer"
+    assert bird_match(db, "SELECT DISTINCT age FROM singer ORDER BY age DESC", gold)
+    assert bird_match(
+        db, "SELECT age FROM singer", "SELECT age FROM singer ORDER BY age"
+    )
+    assert not bird_match(db, "SELECT age FROM singer WHERE age > 20", gold)
+    assert not bird_match(db, "SELECT nope FROM singer", gold)
+    assert not bird_match(db, " ", gold)
+    with pytest.raises(ValueError, match="gold query failed"):
+        _ = bird_match(db, gold, "SELECT nope FROM singer")

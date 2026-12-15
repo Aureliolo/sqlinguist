@@ -1,6 +1,6 @@
 """Execution accuracy on one Spider SQLite database, as test-suite-sql-eval compares.
 
-Usage: execution_match(db_path, predicted_sql, gold_sql).
+Usage: execution_match(db_path, predicted_sql, gold_sql), or bird_match for BIRD.
 """
 
 import re
@@ -98,6 +98,24 @@ def _same_result(gold: list[Row], predicted: list[Row], *, order_matters: bool) 
         for perm in product(*candidates)
         if len(set(perm)) == width
     )
+
+
+def bird_match(
+    db_path: Path, predicted: str, gold: str, timeout: float = TIMEOUT_SECONDS
+) -> bool:
+    """BIRD's rule: both queries run and return the same set of rows.
+
+    Neither row order, column order nor duplicate rows count. A gold query that fails
+    raises ValueError.
+    """
+    gold_rows = run_query(db_path, gold, timeout)
+    if gold_rows is None:
+        msg = f"gold query failed: {gold}"
+        raise ValueError(msg)
+    if not predicted.strip():
+        return False
+    predicted_rows = run_query(db_path, predicted, timeout)
+    return predicted_rows is not None and set(predicted_rows) == set(gold_rows)
 
 
 def execution_match(

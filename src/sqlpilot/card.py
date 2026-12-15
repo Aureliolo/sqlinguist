@@ -6,7 +6,7 @@ Usage: sqlpilot-card BASE_JSONL TUNED_JSONL --dev-json DEV_EN --training TRAININ
        [--code-url URL] [--demo-url URL] [--notebook-url URL]
        [--adapter-subfolder NAME] [--dataset-card README] [--format-check JSONL]
        [--other-hub LABEL=HUB_ID] [--extra-citations BIB]
-       [--ablation LABEL=PATH --ablation-note LABEL=TEXT]
+       [--ablation LABEL=PATH --ablation-note LABEL=TEXT] [--bird LABEL=PATH]
 TRAINING_JSON is a dict. The keys method, rank, alpha, epochs, learning_rate, steps,
 batch_size, max_length, scheduler, dropout, filters, target_modules, rows, hardware,
 platform and selection are printed when present. The optional keys source and
@@ -18,6 +18,8 @@ refused when the rows are empty or share a database with dev.
 --other LABEL=PATH adds a predictions file of another model to a comparison table.
 --ablation LABEL=PATH adds an ablation model scored on the same full dev sets, and
 --ablation-note LABEL=TEXT says how it differs (one note per ablation).
+--bird LABEL=PATH adds a BIRD dev predictions file as one row of a separate BIRD
+section. BIRD rows never enter the pooled or per-language numbers.
 --other-hub LABEL=HUB_ID names the Hub model behind an --other label, for a link and
 its reproduce command. --format-check is the base scored in the other prompt format.
 --extra-citations is a BibTeX file added to the citations.
@@ -36,7 +38,7 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-from sqlpilot.pilot import MODEL_ID, SYSTEM_PROMPT, build_prompt, hub_id
+from sqlpilot.pilot import BIRD, MODEL_ID, SYSTEM_PROMPT, build_prompt, hub_id
 from sqlpilot.release import DEV_NAMES
 from sqlpilot.spiderdata import db_ids_of
 from sqlpilot.summary import (
@@ -44,6 +46,7 @@ from sqlpilot.summary import (
     Difference,
     HardnessRow,
     Prediction,
+    accuracy_interval,
     by_hardness,
     compare,
     load,
@@ -940,6 +943,43 @@ def _others(
     ]
 
 
+BIRD_NOTE = (
+    "BIRD has larger, messier real-world style databases than Spider. SQLinguist-4B was"
+    " never trained on BIRD. OmniSQL was trained on BIRD train. Each model got the"
+    " question evidence as the hint, and a prediction is correct when it returns the"
+    " same set of rows as the gold query."
+)
+
+
+def _bird(options: CardOptions) -> list[str]:
+    if not options.bird:
+        return []
+    lines = [
+        [
+            label,
+            str(len(rows)),
+            _score(accuracy, len(rows)),
+            f"[{percent(low)}, {percent(high)}]",
+            _seconds(rows, BIRD),
+        ]
+        for label, predictions in options.bird
+        for rows in [[p for p in predictions if p["language"] == BIRD]]
+        for accuracy in [sum(p["correct"] for p in rows) / len(rows)]
+        for low, high in [accuracy_interval([p["correct"] for p in rows])]
+    ]
+    return [
+        "### BIRD dev (English)",
+        "",
+        BIRD_NOTE,
+        "",
+        *_table(
+            ["Model", "Questions", "Accuracy", "95% interval", "Seconds per question"],
+            lines,
+        ),
+        "",
+    ]
+
+
 def ablation_reading(
     label: str,
     found: dict[str, Difference],
@@ -1143,6 +1183,7 @@ class CardOptions:
     extra_citations: str = ""
     ablations: tuple[tuple[str, list[Prediction]], ...] = field(default_factory=tuple)
     ablation_notes: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    bird: tuple[tuple[str, list[Prediction]], ...] = field(default_factory=tuple)
 
 
 def _format_check(
@@ -1222,6 +1263,7 @@ def build_card(
         *_results(differences, ordered, options, notes),
         *_others(options, full_tuned, ordered),
         *_ablations(options, full_tuned, ordered),
+        *_bird(options),
         *_hardness(
             by_hardness(base, tuned, labels),
             by_hardness(human_base, human_tuned, labels, pooled=True),
@@ -1343,6 +1385,14 @@ def main(argv: list[str] | None = None) -> None:
         help="how the ablation differs, one note for each --ablation label",
     )
     _ = parser.add_argument(
+        "--bird",
+        type=_other,
+        action="append",
+        default=[],
+        metavar="LABEL=PATH",
+        help="predictions of a model on BIRD dev (repeatable)",
+    )
+    _ = parser.add_argument(
         "--format-check",
         type=Path,
         help="the base predictions scored in the other prompt format",
@@ -1411,6 +1461,7 @@ def main(argv: list[str] | None = None) -> None:
             other_hubs=tuple(args.other_hub),
             ablations=tuple((label, load(path)) for label, path in args.ablation),
             ablation_notes=tuple(args.ablation_note),
+            bird=tuple((label, load(path)) for label, path in args.bird),
             format_check=load(args.format_check) if args.format_check else [],
             extra_citations=(
                 args.extra_citations.read_text(encoding="utf-8").strip()

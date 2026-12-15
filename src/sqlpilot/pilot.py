@@ -7,8 +7,11 @@ db_id. It differs in the extraction, which keeps the first statement, and in bat
 FP16 decoding.
 
 Usage: python pilot.py [--batch-size N] [--output DIR] [--model DIR | --hub-model ID]
-       [--languages en,de] [--extra LANG=FILE] [--resume FILE] [--single-turn]
+       [--languages en,de] [--extra LANG=FILE] [--bird DIR] [--resume FILE]
+       [--single-turn]
        [--limit N]
+--bird DIR scores BIRD dev from DIR: label bird, evidence as the hint, BIRD's
+row-set rule.
 --limit scores the same N seeded-random question indices in every language and run.
 It scores one model: the base model, a PEFT LoRA adapter directory or a full model
 directory, or a Hub causal LM by id (--hub-model). It appends to
@@ -34,7 +37,7 @@ from typing import TYPE_CHECKING, Any, cast
 import sqlparse
 from sqlparse.exceptions import SQLParseError
 
-from sqlpilot.execacc import execution_match
+from sqlpilot.execacc import bird_match, execution_match
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -44,6 +47,7 @@ FENCE_TAGS = "sql|sqlite|sqlite3|mysql|postgresql|postgres|pgsql|plsql|tsql"
 LANGUAGES = ("en", "de", "fr", "ja", "zh", "es", "vi", "pt")
 MODEL_ID = "Qwen/Qwen3.5-4B"
 SAMPLE_SEED = 0
+BIRD = "bird"
 DOWNLOAD_TIMEOUT_SECONDS = 60
 DATASET_URL = (
     "https://huggingface.co/datasets/dreamerdeo/multispider/resolve/main/dataset/"
@@ -77,6 +81,7 @@ class Question:
     db_path: Path
     question: str
     gold: str
+    evidence: str = ""
 
 
 def fetch(relative: str, root: Path, url: str | None = None) -> Path:
@@ -144,6 +149,30 @@ def load_questions(
     ]
 
 
+def load_bird(root: Path) -> list[Question]:
+    """Read BIRD dev from a folder holding dev.json, labelled bird.
+
+    A database is found as DB/DB.sqlite anywhere under root, since a Kaggle dataset
+    unpacks its zip at an unknown depth.
+    """
+    databases = {
+        path.parent.name: path
+        for path in root.rglob("*.sqlite")
+        if path.stem == path.parent.name
+    }
+    return [
+        Question(
+            index,
+            BIRD,
+            databases[item["db_id"]],
+            item["question"],
+            item["SQL"],
+            item["evidence"],
+        )
+        for index, item in enumerate(read_dev(root / "dev.json"))
+    ]
+
+
 def limit_questions(questions: list[Question], limit: int) -> list[Question]:
     """Keep a seeded sample of limit indices, the same in every language.
 
@@ -171,8 +200,10 @@ def schema_of(db_path: Path) -> str:
     return "\n\n".join(sql.replace("\r\n", "\n") for (sql,) in rows)
 
 
-def build_prompt(schema: str, question: str) -> str:
-    return f"Database schema:\n{schema}\n\nHint: None\n\nQuestion: {question}"
+def build_prompt(schema: str, question: str, hint: str = "") -> str:
+    return (
+        f"Database schema:\n{schema}\n\nHint: {hint or 'None'}\n\nQuestion: {question}"
+    )
 
 
 def _first_statement(sql: str) -> str:
@@ -383,7 +414,9 @@ def run(
     while start < len(pending):
         batch = pending[start : start + batch_size]
         start += len(batch)
-        prompts = [build_prompt(schema_of(q.db_path), q.question) for q in batch]
+        prompts = [
+            build_prompt(schema_of(q.db_path), q.question, q.evidence) for q in batch
+        ]
         began = time.perf_counter()
         outputs, worked = generate_split(generate, prompts)
         if worked < len(batch):
@@ -397,7 +430,9 @@ def run(
                 "language": q.language,
                 "prediction": prediction,
                 "gold": q.gold,
-                "correct": execution_match(q.db_path, prediction, q.gold),
+                "correct": (bird_match if q.language == BIRD else execution_match)(
+                    q.db_path, prediction, q.gold
+                ),
                 "seconds": per_question,
                 "batch_size": batch_size,
             }
@@ -408,7 +443,12 @@ def run(
             file.writelines(lines)
 
 
-def check_paths(model: Path | None, resume: Path | None, extra: list[str]) -> None:
+def check_paths(
+    model: Path | None,
+    resume: Path | None,
+    extra: list[str],
+    bird: Path | None = None,
+) -> None:
     """Fail before any download when an input path is missing or malformed."""
     bad = [x for x in extra if "=" not in x]
     if bad:
@@ -418,7 +458,7 @@ def check_paths(model: Path | None, resume: Path | None, extra: list[str]) -> No
     if empty:
         msg = f"--extra needs LANG=FILE, got {empty[0]}"
         raise ValueError(msg)
-    wanted = [model, resume, *(Path(x.partition("=")[2]) for x in extra)]
+    wanted = [model, resume, bird, *(Path(x.partition("=")[2]) for x in extra)]
     for path in wanted:
         if path is not None and not path.exists():
             root = Path("/kaggle/input")
@@ -466,18 +506,27 @@ def main(argv: list[str] | None = None) -> None:
         type=int,
         help="score only N question indices, the same in every language and run",
     )
+    _ = parser.add_argument(
+        "--bird",
+        type=Path,
+        help="BIRD dev folder (dev.json, dev_databases): score it instead of Spider",
+    )
     _ = parser.add_argument("--resume", type=Path, help="partial predictions file")
     _ = parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
     _ = parser.add_argument(
         "--data", type=Path, default=Path(tempfile.gettempdir()) / "multispider"
     )
     args = parser.parse_args(argv)
-    check_paths(args.model, args.resume, args.extra)
+    check_paths(args.model, args.resume, args.extra, args.bird)
     local = {k: Path(v) for k, _, v in (x.partition("=") for x in args.extra)}
     languages = (*args.languages, *(x for x in local if x not in args.languages))
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
-    questions = load_questions(args.data, languages, local)
+    questions = (
+        load_bird(args.bird)
+        if args.bird
+        else load_questions(args.data, languages, local)
+    )
     if args.limit is not None:
         questions = limit_questions(questions, args.limit)
     args.output.mkdir(parents=True, exist_ok=True)
