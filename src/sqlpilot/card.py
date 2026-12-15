@@ -338,8 +338,6 @@ def _front_matter(
         "- text-to-sql",
         "- sql",
         "- multilingual",
-        "- adaption",
-        "- autoscientist",
         *(["- lora"] if adapter else []),
         "pipeline_tag: text-generation",
         f"library_name: {'peft' if adapter else 'transformers'}",
