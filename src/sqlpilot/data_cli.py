@@ -6,13 +6,11 @@ Every path is an argument. Nothing here calls the network.
 
 import argparse
 import json
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from collections import Counter
-
+from sqlpilot.birddata import BirdRow, load_bird, select_hard
 from sqlpilot.release import write_release
 from sqlpilot.spiderdata import (
     QUERY_TIMEOUT_SECONDS,
@@ -29,7 +27,9 @@ from sqlpilot.spiderdata import (
 from sqlpilot.translation import (
     LANGUAGES,
     Translated,
+    bird_examples,
     export_train,
+    join_bird,
     join_translations,
     write_job,
 )
@@ -48,7 +48,7 @@ def _named_path(value: str) -> tuple[str, Path]:
 
 
 def _join_table(
-    kept: list[Translated],
+    kept: Counter[str],
     dropped: Counter[tuple[str, str]],
     missing: Counter[str],
     languages: tuple[str, ...],
@@ -60,7 +60,7 @@ def _join_table(
             for (lang, reason), n in sorted(dropped.items())
             if lang == language
         }
-        counts = (sum(1 for row in kept if row.language == language), missing[language])
+        counts = (kept[language], missing[language])
         print(f"{language} {counts[0]} {counts[1]} {json.dumps(reasons)}")  # ruff: ignore[print] - the command's output
     unlisted = {key: n for key, n in sorted(dropped.items()) if key[0] not in languages}
     if unlisted:
@@ -134,7 +134,63 @@ def _parser() -> argparse.ArgumentParser:
         metavar="LANG=PATH",
         help="a dev set in the Spider dev shape, repeat for each language",
     )
+    _add_bird_parsers(commands)
     return parser
+
+
+def _add_bird_parsers(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],  # pyright: ignore[reportPrivateUsage]
+) -> None:
+    picking = commands.add_parser(
+        "bird-select", help="pick the hardest BIRD train questions that run"
+    )
+    _ = picking.add_argument("--train", type=Path, required=True)
+    _ = picking.add_argument("--databases", type=Path, required=True)
+    _ = picking.add_argument("--dev", type=Path, required=True)
+    _ = picking.add_argument("--out", type=Path, required=True)
+    _ = picking.add_argument("--count", type=int, default=1200)
+    _ = picking.add_argument("--cap", type=int, default=60)
+    _ = picking.add_argument("--seed", type=int, default=0)
+
+    birdjob = commands.add_parser(
+        "bird-job", help="write the BIRD question translation upload"
+    )
+    _ = birdjob.add_argument("--rows", type=Path, required=True)
+    _ = birdjob.add_argument("--out", type=Path, required=True)
+    _ = birdjob.add_argument("--languages", nargs="+", default=list(LANGUAGES))
+    _ = birdjob.add_argument(
+        "--first", type=int, help="use only the first N picked rows, for an audit"
+    )
+
+    birdjoin = commands.add_parser(
+        "bird-join", help="join BIRD translations back and check them"
+    )
+    _ = birdjoin.add_argument("--rows", type=Path, required=True)
+    _ = birdjoin.add_argument("--translated", type=Path, required=True)
+    _ = birdjoin.add_argument("--out", type=Path, required=True)
+    _ = birdjoin.add_argument("--languages", nargs="+", default=list(LANGUAGES))
+
+
+def _bird_rows(path: Path) -> list[BirdRow]:
+    return [BirdRow(**row) for row in read_jsonl(path)]
+
+
+def _bird_command(args: argparse.Namespace) -> None:
+    if args.command == "bird-select":
+        rows, dropped = load_bird(args.train, args.databases, db_ids_of(args.dev))
+        picked = select_hard(rows, args.count, args.cap, args.seed)
+        write_jsonl(args.out, (asdict(row) for row in picked))
+        _report({"runnable": len(rows), "selected": len(picked), "dropped": dropped})
+    elif args.command == "bird-job":
+        rows = bird_examples(_bird_rows(args.rows)[: args.first])
+        write_job(rows, args.out, tuple(args.languages))
+    else:
+        kept, dropped, missing = join_bird(
+            _bird_rows(args.rows), read_jsonl(args.translated), tuple(args.languages)
+        )
+        write_jsonl(args.out, kept)
+        counts = Counter(str(row["language"]) for row in kept)
+        _join_table(counts, dropped, missing, tuple(args.languages))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -170,7 +226,14 @@ def main(argv: list[str] | None = None) -> None:
                 tuple(args.languages),
             )
             write_jsonl(args.out, (asdict(row) for row in joined))
-            _join_table(joined, dropped, missing, tuple(args.languages))
+            _join_table(
+                Counter(row.language for row in joined),
+                dropped,
+                missing,
+                tuple(args.languages),
+            )
+        case "bird-select" | "bird-job" | "bird-join":
+            _bird_command(args)
         case "release":
             names = [name for name, _ in args.dev_extra]
             if len(set(names)) != len(names):

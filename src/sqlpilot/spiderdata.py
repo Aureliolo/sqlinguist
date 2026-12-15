@@ -15,7 +15,7 @@ from sqlpilot.execacc import run_query
 from sqlpilot.hardness import hardness
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
 QUERY_TIMEOUT_SECONDS = 5.0
@@ -89,14 +89,17 @@ def check_overlap(rows: Iterable[Example], test_sets: dict[str, set[str]]) -> No
 
 
 def execution_filter(
-    rows: Iterable[Example], spider: Path, timeout: float = QUERY_TIMEOUT_SECONDS
+    rows: Iterable[Example],
+    spider: Path,
+    timeout: float = QUERY_TIMEOUT_SECONDS,
+    locate: Callable[[Path, str], Path] = db_path,
 ) -> tuple[list[Example], Counter[str]]:
     """Keep rows whose gold query runs, ends in time and returns a non-NULL value."""
     kept: list[Example] = []
     dropped: Counter[str] = Counter()
     for row in rows:
         began = time.monotonic()
-        result = run_query(db_path(spider, row.db_id), row.query, timeout)
+        result = run_query(locate(spider, row.db_id), row.query, timeout)
         if result is None:
             dropped["timeout" if time.monotonic() - began >= timeout else "error"] += 1
         elif not result:
