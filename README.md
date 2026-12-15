@@ -24,6 +24,8 @@ Italian and Hindi questions were translated by machine and not checked by people
 
 On the same full dev sets, SQLinguist-4B beats an English-only run with the same LoRA size and learning rate, trained for 4 epochs, by 2.7 points pooled over the human-checked languages (95% interval +1.7 to +3.8). The largest gains are in Vietnamese, Portuguese and Spanish. In English, German, French, Italian and Hindi the difference to English-only is within noise, since the intervals include zero. It beats the first ten-language run (rank 64, alpha 128, learning rate 1e-5, 2 epochs) by 3.8 points (interval +2.8 to +4.9). The model card has the full tables.
 
+On English, German and Chinese, SQLinguist-4B (4B) is level with OmniSQL-7B (7B), within noise (+0.7 to +2.7 points), and answers about 4 times faster. Each was scored on the same 300 questions per language. SQLinguist-4B scores 83.0%, 83.0% and 78.0%. OmniSQL-7B scores 80.7%, 80.3% and 77.3%. The differences are +2.3 [-2.7, +7.0], +2.7 [-2.0, +7.7] and +0.7 [-4.3, +6.0], and every interval includes zero. SQLinguist-4B takes 0.84 s per question and OmniSQL-7B takes 3.67 to 4.00 s.
+
 ## Models and data
 
 - Model on Hugging Face: https://huggingface.co/Aureliolo/SQLinguist-4B

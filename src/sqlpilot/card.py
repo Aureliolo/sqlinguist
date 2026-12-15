@@ -705,6 +705,9 @@ def _licence(options: CardOptions) -> list[str]:
     ]
 
 
+SPEED_GAP = 1.5
+
+
 def _size(label: str) -> float | None:
     found = SIZE.search(label)
     return float(found[1]) if found else None
@@ -867,6 +870,70 @@ def _scoring(code_url: str, *, trimmed: bool) -> str:
 def _seconds(predictions: list[Prediction], language: str) -> str:
     found = [p["seconds"] for p in predictions if p["language"] == language]
     return f"{statistics.median(found):.2f}"
+
+
+def _sized(label: str) -> str:
+    size = _size(label)
+    return f"{label} ({size:g}B)" if size is not None else label
+
+
+def _plain(language: str) -> str:
+    return _name(language, script=False).split(" (")[0]
+
+
+def _speed(theirs: list[Prediction], ours: list[Prediction]) -> str:
+    ratio = statistics.median(p["seconds"] for p in theirs) / statistics.median(
+        p["seconds"] for p in ours
+    )
+    if ratio >= SPEED_GAP:
+        return f"answers about {ratio:.0f} times faster"
+    if ratio <= 1 / SPEED_GAP:
+        return f"answers about {1 / ratio:.0f} times slower"
+    return "answers at a similar speed"
+
+
+def _verdict(label: str, found: dict[str, Difference], names: list[str]) -> str:
+    """Ahead, behind or level, claimed per language only as far as its interval goes."""
+    verdicts = {
+        x: "ahead of"
+        if found[x].interval[0] > 0
+        else "behind"
+        if found[x].interval[1] < 0
+        else "level with"
+        for x in names
+    }
+    low, high = (f(found[x].difference for x in names) for f in (min, max))
+    spread = (
+        signed(low)
+        if signed(low) == signed(high)
+        else f"{signed(low)} to {signed(high)}"
+    )
+    kinds = list(dict.fromkeys(verdicts.values()))
+
+    def _languages(kind: str) -> str:
+        return _join([_plain(x) for x in names if verdicts[x] == kind])
+
+    if len(kinds) > 1:
+        parts = [f"{kind} {label} in {_languages(kind)}" for kind in kinds]
+        return f"is {', and '.join(parts)} ({spread} points)"
+    noise = ", within noise" if kinds[0] == "level with" else ""
+    return f"is {kinds[0]} {label}{noise} ({spread} points)"
+
+
+def _versus(
+    options: CardOptions, tuned: list[Prediction], ordered: list[str]
+) -> list[str]:
+    """One sentence per other model, worded only as far as its intervals allow."""
+    sentences: list[str] = []
+    for label, predictions in options.others:
+        found = {d.language: d for d in compare(predictions, tuned)}
+        names = [x for x in ordered if x in found]
+        if names:
+            speed = _speed(*shared(predictions, tuned))
+            reading = _verdict(_sized(label), found, names)
+            where = _join([_plain(x) for x in names])
+            sentences.append(f"On {where}, {_sized(NAME)} {reading}, and {speed}.")
+    return [*sentences, ""] if sentences else []
 
 
 def _others(
@@ -1220,6 +1287,7 @@ def build_card(
         ),
         "",
         *_results(differences, ordered, options, notes),
+        *_versus(options, full_tuned, ordered),
         *_others(options, full_tuned, ordered),
         *_ablations(options, full_tuned, ordered),
         *_hardness(
