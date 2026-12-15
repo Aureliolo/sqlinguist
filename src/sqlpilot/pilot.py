@@ -26,7 +26,6 @@ import json
 import random
 import re
 import shutil
-import sqlite3
 import sys
 import tempfile
 import time
@@ -38,7 +37,7 @@ from typing import TYPE_CHECKING, Any, cast
 import sqlparse
 from sqlparse.exceptions import SQLParseError
 
-from sqlpilot.execacc import bird_match, execution_match
+from sqlpilot.execacc import bird_match, execution_match, open_readonly
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -188,7 +187,7 @@ def limit_questions(questions: list[Question], limit: int) -> list[Question]:
 
 
 def schema_of(db_path: Path) -> str:
-    connection = sqlite3.connect(db_path)
+    connection = open_readonly(db_path)
     try:
         rows = cast(
             "list[tuple[str]]",

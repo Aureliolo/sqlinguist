@@ -44,9 +44,16 @@ def _normalise(sql: str) -> str:
     )
 
 
+def open_readonly(db_path: Path) -> sqlite3.Connection:
+    # immutable: a read-only mount cannot hold the -shm file a WAL database needs.
+    return sqlite3.connect(
+        f"{db_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True
+    )
+
+
 def run_query(db_path: Path, sql: str, timeout: float) -> list[Row] | None:
     # Read-only, so a predicted DELETE or DROP cannot damage the shared database.
-    connection = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+    connection = open_readonly(db_path)
     connection.text_factory = _decode
     deadline = time.monotonic() + timeout
     connection.set_progress_handler(lambda: time.monotonic() > deadline, PROGRESS_STEPS)

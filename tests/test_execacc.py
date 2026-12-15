@@ -5,7 +5,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sqlpilot.execacc import bird_match, execution_match
+from sqlpilot.execacc import bird_match, execution_match, run_query
+from sqlpilot.pilot import schema_of
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -124,3 +125,28 @@ def test_bird_scores_a_gold_query_that_fails_or_times_out_as_wrong(db: Path) -> 
         " SELECT count(*) FROM c"
     )
     assert not bird_match(db, slow, slow, timeout=0.2)
+
+
+def test_wal_database_opens_immutable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "wal.sqlite"
+    connection = sqlite3.connect(path)
+    _ = connection.execute("PRAGMA journal_mode=WAL")
+    _ = connection.execute("CREATE TABLE t (id INTEGER)")
+    _ = connection.execute("INSERT INTO t VALUES (7)")
+    connection.commit()
+    connection.close()
+    real_connect = sqlite3.connect
+    opened: list[str] = []
+
+    def spy(database: str, *, uri: bool) -> sqlite3.Connection:
+        opened.append(database)
+        return real_connect(database, uri=uri)
+
+    monkeypatch.setattr(sqlite3, "connect", spy)
+    assert run_query(path, "SELECT id FROM t", 5.0) == [(7,)]
+    assert "CREATE TABLE t" in schema_of(path)
+    assert len(opened) == 2
+    assert all("mode=ro&immutable=1" in uri for uri in opened)
+    assert not list(tmp_path.glob("wal.sqlite-*"))
