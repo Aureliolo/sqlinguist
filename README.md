@@ -22,7 +22,7 @@ Execution accuracy on Spider dev, 1,034 questions per language. Change is in poi
 
 Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The Change column is computed from the question counts, so it can differ by 0.1 from the difference of the rounded percentages. Every row has a 95% interval above zero, not adjusted for testing ten languages. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
 
-On the same full dev sets, SQLinguist-4B beats an English-only run with the same LoRA settings by 2.7 points pooled over the human-checked languages (95% interval +1.7 to +3.8). The largest gains are in Vietnamese, Portuguese and Spanish. It beats the first ten-language run (rank 64, alpha 128, learning rate 1e-5, 2 epochs) by 3.8 points (interval +2.8 to +4.9). The model card has the full tables.
+On the same full dev sets, SQLinguist-4B beats an English-only run with the same LoRA size and learning rate, trained for 4 epochs, by 2.7 points pooled over the human-checked languages (95% interval +1.7 to +3.8). The largest gains are in Vietnamese, Portuguese and Spanish. In English, German, French, Italian and Hindi the difference to English-only is within noise, since the intervals include zero. It beats the first ten-language run (rank 64, alpha 128, learning rate 1e-5, 2 epochs) by 3.8 points (interval +2.8 to +4.9). The model card has the full tables.
 
 ## Models and data
 
