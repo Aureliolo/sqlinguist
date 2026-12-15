@@ -17,6 +17,7 @@ from sqlpilot.pilot import (
     GenerationOutOfMemoryError,
     Generator,
     Question,
+    RunOptions,
     build_prompt,
     check_paths,
     dev_file,
@@ -105,6 +106,47 @@ def test_the_sql_is_extracted_from_the_model_output(output: str, sql: str) -> No
     assert extract_sql(output) == sql
 
 
+@pytest.mark.parametrize(
+    ("output", "sql"),
+    [
+        (
+            'SELECT Airline FROM airlines WHERE Abbreviation = "UAL"',
+            'SELECT Airline FROM airlines WHERE Abbreviation = "UAL"',
+        ),
+        (
+            "SELECT name FROM shop WHERE shop_id NOT IN (SELECT shop_id FROM hiring)",
+            "SELECT name FROM shop WHERE shop_id NOT IN (SELECT shop_id FROM hiring)",
+        ),
+        ("SELECT 1; SELECT 2", "SELECT 1"),
+    ],
+)
+def test_a_bare_answer_is_the_sql_only_when_asked(output: str, sql: str) -> None:
+    assert not extract_sql(output)
+    assert extract_sql(output, bare=True) == sql
+
+
+def test_a_fenced_answer_is_the_same_with_or_without_bare() -> None:
+    output = "```sql\nSELECT 3\n```"
+    assert extract_sql(output, bare=True) == extract_sql(output) == "SELECT 3"
+
+
+def test_a_run_takes_bare_answers_only_when_asked(tmp_path: Path, db: Path) -> None:
+    def generate(prompts: list[str]) -> list[str]:
+        return ["SELECT name FROM singer"] * len(prompts)
+
+    def predictions(path: Path) -> set[str]:
+        return {
+            json.loads(x)["prediction"] for x in path.read_text("utf-8").splitlines()
+        }
+
+    plain = tmp_path / "plain.jsonl"
+    bare = tmp_path / "bare.jsonl"
+    run(questions(db), generate, plain, batch_size=4)
+    run(questions(db), generate, bare, batch_size=4, options=RunOptions(bare_sql=True))
+    assert predictions(plain) == {""}
+    assert predictions(bare) == {"SELECT name FROM singer"}
+
+
 def test_an_output_too_long_to_parse_extracts_nothing() -> None:
     output = "```sql\nSELECT a FROM t WHERE " + "a = 1 OR " * 3000 + "a = 1\n```"
     assert not extract_sql(output)
@@ -149,7 +191,7 @@ def test_the_raw_output_is_written_only_when_asked(tmp_path: Path, db: Path) -> 
     plain = tmp_path / "plain.jsonl"
     kept = tmp_path / "kept.jsonl"
     run(questions(db), generate, plain, batch_size=4)
-    run(questions(db), generate, kept, batch_size=4, keep_raw=True)
+    run(questions(db), generate, kept, batch_size=4, options=RunOptions(keep_raw=True))
     plain_rows = [json.loads(x) for x in plain.read_text("utf-8").splitlines()]
     kept_rows = [json.loads(x) for x in kept.read_text("utf-8").splitlines()]
     assert all("raw" not in r for r in plain_rows)

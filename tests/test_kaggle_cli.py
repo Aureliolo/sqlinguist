@@ -174,6 +174,7 @@ def test_push_options_become_pilot_arguments() -> None:
         extra=["it=/x", "hi=/y"],
         single_turn=True,
         keep_raw=False,
+        bare_sql=False,
         limit=None,
     )
     assert pilot_args(parsed) == [
@@ -188,6 +189,7 @@ def test_push_options_become_pilot_arguments() -> None:
         extra=[],
         single_turn=False,
         keep_raw=False,
+        bare_sql=False,
         limit=None,
     )
     assert pilot_args(empty) == []
@@ -199,6 +201,7 @@ def test_push_options_become_pilot_arguments() -> None:
         extra=[],
         single_turn=False,
         keep_raw=False,
+        bare_sql=False,
         limit=50,
     )
     assert pilot_args(limited) == ["--limit", "50"]
@@ -213,12 +216,13 @@ def test_push_stages_a_hub_model_and_refuses_it_with_model() -> None:
         extra=[],
         single_turn=False,
         keep_raw=False,
+        bare_sql=False,
         limit=300,
     )
     assert pilot_args(parsed) == ["--hub-model", "org/Some-7B", "--limit", "300"]
 
 
-def test_push_passes_keep_raw_to_the_pilot() -> None:
+def test_push_passes_keep_raw_and_bare_sql_to_the_pilot() -> None:
     parsed = argparse.Namespace(
         model=None,
         hub_model=None,
@@ -227,9 +231,10 @@ def test_push_passes_keep_raw_to_the_pilot() -> None:
         extra=[],
         single_turn=False,
         keep_raw=True,
+        bare_sql=True,
         limit=None,
     )
-    assert pilot_args(parsed) == ["--keep-raw"]
+    assert pilot_args(parsed) == ["--keep-raw", "--bare-sql"]
 
 
 def test_push_refuses_a_hub_model_with_model_before_running_kaggle(

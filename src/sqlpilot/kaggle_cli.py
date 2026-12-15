@@ -2,8 +2,8 @@
 
 Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH | --hub-model ID]
                          [--languages en,de] [--extra LANG=PATH] [--resume PATH]
-                         [--single-turn] [--keep-raw] [--limit N] [--slug SLUG]
-                         [--public]
+                         [--single-turn] [--keep-raw] [--bare-sql] [--limit N]
+                         [--slug SLUG] [--public]
        pilot-kaggle pull --user NAME --out DIR [--slug SLUG]
 Needs KAGGLE_API_TOKEN in the environment.
 """
@@ -136,6 +136,7 @@ def pilot_args(args: argparse.Namespace) -> list[str]:
         for flag, wanted in (
             ("--single-turn", args.single_turn),
             ("--keep-raw", args.keep_raw),
+            ("--bare-sql", args.bare_sql),
         )
         if wanted
     ]
@@ -185,6 +186,11 @@ def main(argv: list[str] | None = None) -> None:
         "--keep-raw",
         action="store_true",
         help="write the raw model output into each prediction row",
+    )
+    _ = push.add_argument(
+        "--bare-sql",
+        action="store_true",
+        help="accept an answer with no fenced block as the SQL",
     )
     _ = push.add_argument("--slug", type=slug_arg, default=SLUG)
     _ = push.add_argument(
