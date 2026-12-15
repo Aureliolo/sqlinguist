@@ -110,6 +110,16 @@ Pull the output once the run has finished:
 uv run pilot-kaggle pull --user YOUR_KAGGLE_USER --out out
 ```
 
+### BIRD dev
+
+BIRD dev (1,534 English questions, 11 SQLite databases) runs through the same kernel. Upload the unpacked dev folder (`dev.json` and the databases) as a private Kaggle dataset, then run one model per command. The kernel finds each `DB/DB.sqlite` under the given path. The question evidence is the hint, and a prediction is correct when it returns the same set of rows as the gold query. Rows carry the language `bird`.
+
+```
+uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOUR_KAGGLE_USER/bird-dev --bird /kaggle/input/bird-dev --hub-model seeklhy/OmniSQL-7B --slug bird-omnisql
+```
+
+Pull each run, then add `--bird LABEL=PATH` (repeatable) to `sqlpilot-card`. It adds a "BIRD dev (English)" section with accuracy, correct count, 95% interval and seconds per question for each model. BIRD rows never enter the Spider numbers.
+
 ### Summarise, chart and publish
 
 ```

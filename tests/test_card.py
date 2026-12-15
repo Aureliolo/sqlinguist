@@ -1106,3 +1106,34 @@ def test_every_ablation_needs_a_note_and_every_note_an_ablation(
     )
     assert "### Ablation: Solo" in card
     assert "Fewer rows." in card
+
+
+def test_bird_files_with_different_question_ids_are_refused() -> None:
+    base, tuned = _pair({"en": (4, 2)})
+    options = replace(
+        _options(),
+        bird=(
+            ("Full", _answers({"bird": range(40)}, 4)),
+            ("Partial", _answers({"bird": range(10)}, 1)),
+        ),
+    )
+    with pytest.raises(ValueError, match="BIRD files answered different questions"):
+        _ = build_card(base, tuned, ["easy"] * 100, {}, options)
+
+
+def test_bird_rows_get_their_own_section_and_stay_out_of_the_spider_numbers() -> None:
+    base, tuned = _pair({"en": (4, 2)})
+    bird = _answers({"bird": range(40)}, 4)
+    plain = _card({"en": (4, 2)})
+    options = replace(_options(), bird=(("OmniSQL-7B", bird),))
+    card = build_card(base, tuned, ["easy"] * 100, {}, options)
+    assert "### BIRD dev (English)" in card
+    assert "never trained on BIRD" in card
+    assert "OmniSQL was trained on BIRD train" in card
+    assert "| OmniSQL-7B | 40 | 25.0% (10) | [" in card
+    assert "| 1.00 |" in card
+    assert "BIRD dev" not in plain
+    assert "English (en) | 100" in card
+    assert "bird" not in card.split("### BIRD dev (English)")[0].lower().replace(
+        "bird dev", ""
+    )

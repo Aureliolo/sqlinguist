@@ -11,6 +11,7 @@ import pytest
 from sqlpilot.kaggle_cli import (
     SLUG,
     build_script,
+    kernel_path_errors,
     main,
     pilot_args,
     pull_command,
@@ -174,6 +175,7 @@ def test_push_options_become_pilot_arguments() -> None:
         extra=["it=/x", "hi=/y"],
         single_turn=True,
         limit=None,
+        bird=None,
     )
     assert pilot_args(parsed) == [
         "--model", "/m", "--languages", "en,it", "--resume", "/r",
@@ -187,6 +189,7 @@ def test_push_options_become_pilot_arguments() -> None:
         extra=[],
         single_turn=False,
         limit=None,
+        bird=None,
     )
     assert pilot_args(empty) == []
     limited = argparse.Namespace(
@@ -197,6 +200,7 @@ def test_push_options_become_pilot_arguments() -> None:
         extra=[],
         single_turn=False,
         limit=50,
+        bird=None,
     )
     assert pilot_args(limited) == ["--limit", "50"]
 
@@ -210,6 +214,7 @@ def test_push_stages_a_hub_model_and_refuses_it_with_model() -> None:
         extra=[],
         single_turn=False,
         limit=300,
+        bird=None,
     )
     assert pilot_args(parsed) == ["--hub-model", "org/Some-7B", "--limit", "300"]
 
@@ -353,3 +358,23 @@ def test_a_bad_slug_exits_and_stages_nothing(
         with pytest.raises(SystemExit):
             main(argv)
     assert not calls
+
+
+def test_a_bird_run_passes_its_folder_and_needs_a_kaggle_path() -> None:
+    parsed = argparse.Namespace(
+        model=None,
+        hub_model="org/Some-7B",
+        languages=None,
+        resume=None,
+        extra=[],
+        single_turn=False,
+        limit=None,
+        bird="/kaggle/input/bird-dev",
+    )
+    assert pilot_args(parsed) == [
+        "--hub-model", "org/Some-7B", "--bird", "/kaggle/input/bird-dev",
+    ]  # fmt: skip
+    assert kernel_path_errors(parsed) == []
+    parsed.bird = "bird-dev"
+    assert "--bird path" in kernel_path_errors(parsed)[0]
+    assert "def bird_match(" in build_script()
