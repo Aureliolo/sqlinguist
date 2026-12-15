@@ -179,12 +179,35 @@ def test_a_run_writes_one_line_per_question_with_the_fields_needed(
         "correct",
         "seconds",
         "batch_size",
+        "dtype",
     }
     assert {(r["language"], r["id"]): r["correct"] for r in rows} == {
         (language, i): i == 0 for language in ("en", "de") for i in range(3)
     }
     assert all(r["seconds"] >= 0 for r in rows)
     assert b"\r" not in out.read_bytes()
+
+
+def test_a_run_refuses_to_continue_a_file_of_another_precision(
+    tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "predictions.jsonl"
+
+    def generate(prompts: list[str]) -> list[str]:
+        return ["SELECT 1"] * len(prompts)
+
+    run(questions(db), generate, out, batch_size=4)
+    rows = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+    assert {r["dtype"] for r in rows} == {"float16"}
+    before = out.read_bytes()
+    with pytest.raises(ValueError, match="holds float16 rows, not bfloat16"):
+        run(questions(db), generate, out, 4, RunOptions(dtype="bfloat16"))
+    assert out.read_bytes() == before
+    legacy = [{k: v for k, v in r.items() if k != "dtype"} for r in rows]
+    _ = out.write_text("".join(json.dumps(r) + "\n" for r in legacy), encoding="utf-8")
+    run(questions(db), generate, out, 4)
+    with pytest.raises(ValueError, match="holds float16 rows"):
+        run(questions(db), generate, out, 4, RunOptions(dtype="bfloat16"))
 
 
 def test_the_raw_output_is_written_only_when_asked(tmp_path: Path, db: Path) -> None:
@@ -734,7 +757,7 @@ def test_a_hub_model_loads_as_a_causal_lm_across_devices(
         return object()
 
     modules = {
-        "torch": types.SimpleNamespace(float16="float16"),
+        "torch": types.SimpleNamespace(float16="float16", bfloat16="bfloat16"),
         "transformers": types.SimpleNamespace(
             AutoTokenizer=types.SimpleNamespace(from_pretrained=load_tokenizer),
             AutoModelForCausalLM=types.SimpleNamespace(from_pretrained=load_causal),
@@ -743,6 +766,9 @@ def test_a_hub_model_loads_as_a_causal_lm_across_devices(
     monkeypatch.setattr("sqlpilot.pilot.importlib.import_module", modules.__getitem__)
     _ = Generator(hub_model="org/some-7B")
     assert seen == [("org/some-7B", {"dtype": "float16", "device_map": "auto"})]
+    seen.clear()
+    _ = Generator(hub_model="org/some-7B", dtype="bfloat16")
+    assert seen[0][1]["dtype"] == "bfloat16"
 
 
 def test_a_hub_model_names_the_predictions_file_and_excludes_model(
@@ -755,8 +781,9 @@ def test_a_hub_model_names_the_predictions_file_and_excludes_model(
     hubs: list[str | None] = []
 
     def fake_generator(
-        _model: Path | None, *, single_turn: bool, hub_model: str | None
+        _model: Path | None, *, single_turn: bool, hub_model: str | None, dtype: str
     ) -> Callable[[list[str]], list[str]]:
+        assert dtype == "float16"
         assert not single_turn
         hubs.append(hub_model)
         return lambda prompts: ["SELECT 1"] * len(prompts)
@@ -898,8 +925,9 @@ def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
     (tmp_path / "other").mkdir()
 
     def fake_generator(
-        model: Path | None, *, single_turn: bool, hub_model: str | None
+        model: Path | None, *, single_turn: bool, hub_model: str | None, dtype: str
     ) -> Callable[[list[str]], list[str]]:
+        assert dtype == "float16"
         assert hub_model is None
         started.append(model)
         turns.append(single_turn)
@@ -955,8 +983,9 @@ def test_main_applies_limit_and_refuses_below_one(
     _ = target.write_bytes(db.read_bytes())
 
     def fake_generator(
-        model: Path | None, *, single_turn: bool, hub_model: str | None
+        model: Path | None, *, single_turn: bool, hub_model: str | None, dtype: str
     ) -> Callable[[list[str]], list[str]]:
+        assert dtype == "float16"
         assert (model, single_turn, hub_model) == (None, False, None)
         return lambda prompts: ["SELECT 1"] * len(prompts)
 
@@ -1027,8 +1056,9 @@ def test_a_bird_run_hints_with_evidence_and_scores_by_row_set(
         ] * len(prompts)
 
     def fake_generator(
-        model: Path | None, *, single_turn: bool, hub_model: str | None
+        model: Path | None, *, single_turn: bool, hub_model: str | None, dtype: str
     ) -> Callable[[list[str]], list[str]]:
+        assert dtype == "float16"
         assert (model, single_turn, hub_model) == (None, False, None)
         return generate
 
@@ -1049,8 +1079,9 @@ def test_a_bird_run_with_bare_sql_takes_a_bare_answer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
 ) -> None:
     def fake_generator(
-        model: Path | None, *, single_turn: bool, hub_model: str | None
+        model: Path | None, *, single_turn: bool, hub_model: str | None, dtype: str
     ) -> Callable[[list[str]], list[str]]:
+        assert dtype == "float16"
         assert (model, single_turn, hub_model) == (None, False, None)
         return lambda prompts: ["SELECT name FROM singer"] * len(prompts)
 
