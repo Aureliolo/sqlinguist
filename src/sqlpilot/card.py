@@ -902,15 +902,20 @@ def _verdict(label: str, found: dict[str, Difference], names: list[str]) -> str:
         else "level with"
         for x in names
     }
-    diffs = sorted(signed(found[x].difference) for x in names)
-    spread = diffs[0] if diffs[0] == diffs[-1] else f"{diffs[0]} to {diffs[-1]}"
+    low, high = (f(found[x].difference for x in names) for f in (min, max))
+    spread = (
+        signed(low)
+        if signed(low) == signed(high)
+        else f"{signed(low)} to {signed(high)}"
+    )
     kinds = list(dict.fromkeys(verdicts.values()))
+
+    def _languages(kind: str) -> str:
+        return _join([_plain(x) for x in names if verdicts[x] == kind])
+
     if len(kinds) > 1:
-        parts = [
-            f"{kind} in {_join([_plain(x) for x in names if verdicts[x] == kind])}"
-            for kind in kinds
-        ]
-        return f"is {_join(parts)} {label} ({spread} points)"
+        parts = [f"{kind} {label} in {_languages(kind)}" for kind in kinds]
+        return f"is {', and '.join(parts)} ({spread} points)"
     noise = ", within noise" if kinds[0] == "level with" else ""
     return f"is {kinds[0]} {label}{noise} ({spread} points)"
 

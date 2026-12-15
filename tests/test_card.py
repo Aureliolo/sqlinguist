@@ -483,6 +483,29 @@ def test_the_comparison_sentence_claims_a_lead_only_with_an_interval_above_zero(
     assert "is behind OmniSQL-7B (7B) (" in _versus_card(strong, 20)
 
 
+def test_the_comparison_range_is_ordered_by_value_and_a_mixed_verdict_reads_whole() -> (
+    None
+):
+    base, tuned = _pair({"en": (4, 2), "de": (2, 4)})
+    other = _answers({"en": range(100)}, 20) + _answers({"de": range(100)}, 1)
+    options = CardOptions(
+        ("it",),
+        "someone/data",
+        "mit",
+        "someone/model",
+        "disjoint",
+        others=(("OmniSQL-7B", other),),
+    )
+    card = build_card(base, tuned, ["easy"] * 100, {}, options)
+    assert (
+        "is ahead of OmniSQL-7B (7B) in English, and behind OmniSQL-7B (7B) in German"
+        in card
+    )
+    match = re.search(r"\(([+-][\d.]+) to ([+-][\d.]+) points\)", card)
+    assert match
+    assert float(match[1]) < float(match[2])
+
+
 def test_a_lower_case_size_in_a_label_gets_the_larger_than_sentence(
     tmp_path: Path,
 ) -> None:
