@@ -6,6 +6,8 @@ import sqlite3
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from sqlpilot import traindata
 from sqlpilot.pilot import (
     SYSTEM_PROMPT,
@@ -37,7 +39,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-    import pytest
 
 FOREVER = (
     "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c)"
@@ -390,6 +391,13 @@ def test_a_translated_bird_file_adds_its_language(tmp_path: Path) -> None:
     )
     _, _, manifest = run_build(fixture_options(tmp_path, bird_translated=translated))
     assert [m["language"] for m in manifest if m["source"] == "bird"].count("de") == 1
+
+
+def test_a_source_that_yields_no_rows_fails_the_build(tmp_path: Path) -> None:
+    options = fixture_options(tmp_path)
+    options = replace(options, spider=tmp_path / "wrong-place")
+    with pytest.raises(ValueError, match="spider"):
+        _ = build(options)
 
 
 def test_a_synsql_difficulty_is_cut_to_its_share(tmp_path: Path) -> None:

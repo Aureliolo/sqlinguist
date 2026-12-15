@@ -41,7 +41,7 @@ VERSION = "v2"
 CAPS = {"spider": 8192, "bird": 8192, "synsql": 4096}
 LICENCES = {"spider": "CC BY-SA 4.0", "bird": "CC BY-SA 4.0", "synsql": "Apache-2.0"}
 SYNSQL_MIX = {"Simple": 0.2, "Moderate": 0.4, "Complex": 0.3, "Highly Complex": 0.1}
-OVERSAMPLE = 2
+OVERSAMPLE = 4
 JACCARD = 0.9
 NEIGHBOURS = 2
 CHUNK_CHARS = 1 << 24
@@ -320,6 +320,10 @@ def decontaminate(
     return kept
 
 
+def _gold_fault(key: tuple[Path, str]) -> str | None:
+    return gold_fault(key[0], key[1], QUERY_TIMEOUT_SECONDS)
+
+
 def arctic_filter(rows: Iterable[Row], report: Report) -> list[Row]:
     """Keep rows whose gold SQL runs under 5 s and returns something, once per query."""
     present: list[Row] = []
@@ -330,8 +334,7 @@ def arctic_filter(rows: Iterable[Row], report: Report) -> list[Row]:
             report.dropped[f"missing_database/{row.source}"] += 1
     keys = list(dict.fromkeys((row.db, row.sql) for row in present))
     with ThreadPoolExecutor(WORKERS) as pool:
-        found = pool.map(lambda key: gold_fault(*key, QUERY_TIMEOUT_SECONDS), keys)
-        faults = dict(zip(keys, found, strict=True))
+        faults = dict(zip(keys, pool.map(_gold_fault, keys), strict=True))
     kept: list[Row] = []
     for row in present:
         if (fault := faults[row.db, row.sql]) is None:
@@ -460,9 +463,13 @@ def build(options: Options) -> Report:
         *load_synsql(options),
     ]
     report.loaded.update(row.source for row in rows)
-    rows = arctic_filter(
-        decontaminate(rows, options.spider_dev, options.bird_dev, report), report
-    )
+    rows = decontaminate(rows, options.spider_dev, options.bird_dev, report)
+    rows = arctic_filter(rows, report)
+    for source in LICENCES:
+        lost = report.dropped[f"missing_database/{source}"]
+        if not report.loaded[source] or lost * 2 > report.loaded[source]:
+            message = f"{source}: {lost} of {report.loaded[source]} rows lack a db"
+            raise ValueError(message)
     count, report.counter = make_counter(options.tokenizer)
     built = cut_to_mix(cap_tokens(rows, count, report), options.synsql_count, report)
     random.Random(options.seed).shuffle(built)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - a reproducible order, not security

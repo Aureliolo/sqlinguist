@@ -213,6 +213,12 @@ def _bird_command(args: argparse.Namespace) -> None:
         _join_table(counts, dropped, missing, tuple(args.languages))
 
 
+def _build(args: argparse.Namespace) -> None:
+    fields = {key: value for key, value in vars(args).items() if key != "command"}
+    for line in build(Options(**fields)).lines():
+        print(line)  # ruff: ignore[print] - the command's output
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -266,11 +272,7 @@ def main(argv: list[str] | None = None) -> None:
                 args.out,
             )
         case "build":
-            fields = {
-                key: value for key, value in vars(args).items() if key != "command"
-            }
-            for line in build(Options(**fields)).lines():
-                print(line)  # ruff: ignore[print] - the command's output
+            _build(args)
         case _:
             export_train(
                 read_examples(args.rows),
