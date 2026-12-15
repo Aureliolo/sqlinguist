@@ -43,7 +43,17 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-from sqlpilot.pilot import BIRD, MODEL_ID, SYSTEM_PROMPT, build_prompt, hub_id, read_dev
+from sqlpilot.pilot import (
+    BIRD,
+    DEFAULT_PROMPT_VERSION,
+    MODEL_ID,
+    SYSTEM_PROMPTS,
+    VALUE_CHARS,
+    VALUES_PER_COLUMN,
+    build_prompt,
+    hub_id,
+    read_dev,
+)
 from sqlpilot.release import DEV_NAMES
 from sqlpilot.spiderdata import db_ids_of
 from sqlpilot.summary import (
@@ -369,6 +379,58 @@ def _links(options: CardOptions) -> list[str]:
     return [*found, ""] if found else []
 
 
+def _schema_snippet(version: str) -> list[str]:
+    """Write the card's schema_of so it builds the text the pilot builds."""
+    head = [
+        "def schema_of(db_path):",
+        '    db = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)',
+        '    rows = db.execute("SELECT name, sql FROM sqlite_master"',
+        "                      \" WHERE type = 'table'\"",
+        '                      " AND sql IS NOT NULL").fetchall()',
+    ]
+    if version == "v1":
+        return [
+            *head,
+            '    return "\\n\\n".join(sql for _, sql in rows).replace("\\r\\n", "\\n")',
+        ]
+    return [
+        "def quote(name):",
+        "    return '\"' + name.replace('\"', '\"\"') + '\"'",
+        "",
+        "",
+        "def show(value):",
+        "    if isinstance(value, bytes):",
+        '        return "<blob>"',
+        "    if isinstance(value, str):",
+        f'        return "\'" + " ".join(value[:{VALUE_CHARS}].split()) + "\'"',
+        "    return str(value)",
+        "",
+        "",
+        "def example_values(db, table):",
+        "    lines = []",
+        '    info = db.execute(f"PRAGMA table_info({quote(table)})").fetchall()',
+        "    for _, column, *_ in info:",
+        '        query = f"SELECT DISTINCT {quote(column)} FROM {quote(table)}"',
+        '        query += f" WHERE {quote(column)} IS NOT NULL"',
+        f'        query += " LIMIT {VALUES_PER_COLUMN}"',
+        "        try:",
+        "            found = db.execute(query).fetchall()",
+        "        except sqlite3.Error:",
+        "            continue",
+        "        shown = [show(v) for (v,) in found]",
+        "        if shown:",
+        "            lines.append(f\"-- {column}: {', '.join(shown)}\")",
+        "    return lines",
+        "",
+        "",
+        *head,
+        '    return "\\n\\n".join(',
+        '        "\\n".join([sql.replace("\\r\\n", "\\n"), *example_values(db, name)])',
+        "        for name, sql in rows",
+        "    )",
+    ]
+
+
 def _usage(options: CardOptions, training: dict[str, Any]) -> list[str]:
     model_id, adapter = options.model_id, options.adapter
     template = build_prompt("{schema}", "{question}")
@@ -414,15 +476,11 @@ def _usage(options: CardOptions, training: dict[str, Any]) -> list[str]:
             else "from transformers import AutoModelForCausalLM, AutoTokenizer"
         ),
         "",
-        f'SYSTEM_PROMPT = """{SYSTEM_PROMPT}"""',
+        f'SYSTEM_PROMPT = """{SYSTEM_PROMPTS[options.prompt_version]}"""',
         f"USER_TEMPLATE = {template!r}",
         "",
         "",
-        "def schema_of(db_path):",
-        '    db = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)',
-        '    rows = db.execute("SELECT sql FROM sqlite_master"',
-        "                      \" WHERE type = 'table' AND sql IS NOT NULL\")",
-        '    return "\\n\\n".join(sql for (sql,) in rows).replace("\\r\\n", "\\n")',
+        *_schema_snippet(options.prompt_version),
         "",
         "",
         f'tokenizer = AutoTokenizer.from_pretrained("{tokenizer_id}")',
@@ -604,6 +662,12 @@ def _push(slug: str, *flags: str) -> str:
     return " ".join([f"uv run pilot-kaggle push --user {USER} --slug {slug}", *flags])
 
 
+def _version_flag(options: CardOptions) -> list[str]:
+    if options.prompt_version == DEFAULT_PROMPT_VERSION:
+        return []
+    return [f"--prompt-version {options.prompt_version}"]
+
+
 def _other_slug(label: str) -> str:
     return "sqlpilot-" + re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
 
@@ -625,6 +689,7 @@ def _other_commands(options: CardOptions) -> list[str]:
                 f"--languages {','.join(covered)}",
                 f"--limit {max(each.values())}",
                 *extras,
+                *_version_flag(options),
             ),
             f"uv run pilot-kaggle pull --user {USER} --slug {slug} --out out",
         ]
@@ -644,6 +709,7 @@ def _reproduce(languages: list[str], options: CardOptions) -> list[str]:
         *ours,
         *(["--single-turn"] if options.base_single_turn else []),
         *extras,
+        *_version_flag(options),
     )
     tuned = _push(
         "sqlpilot-tuned",
@@ -652,6 +718,7 @@ def _reproduce(languages: list[str], options: CardOptions) -> list[str]:
         f"--model {model}",
         *(["--single-turn"] if options.single_turn else []),
         *extras,
+        *_version_flag(options),
     )
     folder = (
         f"the `{options.adapter_subfolder}` folder"
@@ -1324,6 +1391,7 @@ class CardOptions:
     bird_overlap: tuple[str, ...] = ()
     bird_db_ids: tuple[str, ...] = ()
     bird_trained: bool = False
+    prompt_version: str = DEFAULT_PROMPT_VERSION
 
 
 def _format_check(
@@ -1551,6 +1619,12 @@ def main(argv: list[str] | None = None) -> None:
         help="say the tuned model was trained on the filtered BIRD train set",
     )
     _ = parser.add_argument(
+        "--prompt-version",
+        choices=sorted(SYSTEM_PROMPTS),
+        default=DEFAULT_PROMPT_VERSION,
+        help="the prompt version the models were scored and trained with",
+    )
+    _ = parser.add_argument(
         "--format-check",
         type=Path,
         help="the base predictions scored in the other prompt format",
@@ -1611,6 +1685,7 @@ def main(argv: list[str] | None = None) -> None:
             adapter=args.adapter,
             single_turn=args.single_turn,
             base_single_turn=args.base_single_turn,
+            prompt_version=args.prompt_version,
             training_data=_training_data(
                 rows, training, args.hf_dataset, bird_trained=args.bird_trained
             ),

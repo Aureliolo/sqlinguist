@@ -88,6 +88,21 @@ def check_overlap(rows: Iterable[Example], test_sets: dict[str, set[str]]) -> No
         raise ValueError(msg)
 
 
+def gold_fault(
+    db: Path, sql: str, timeout: float = QUERY_TIMEOUT_SECONDS
+) -> str | None:
+    """Say why a gold query is unusable (error, timeout, no_rows, null_only)."""
+    began = time.monotonic()
+    result = run_query(db, sql, timeout)
+    if result is None:
+        return "timeout" if time.monotonic() - began >= timeout else "error"
+    if not result:
+        return "no_rows"
+    if all(value is None for result_row in result for value in result_row):
+        return "null_only"
+    return None
+
+
 def execution_filter(
     rows: Iterable[Example],
     spider: Path,
@@ -98,16 +113,11 @@ def execution_filter(
     kept: list[Example] = []
     dropped: Counter[str] = Counter()
     for row in rows:
-        began = time.monotonic()
-        result = run_query(locate(spider, row.db_id), row.query, timeout)
-        if result is None:
-            dropped["timeout" if time.monotonic() - began >= timeout else "error"] += 1
-        elif not result:
-            dropped["no_rows"] += 1
-        elif all(value is None for result_row in result for value in result_row):
-            dropped["null_only"] += 1
-        else:
+        fault = gold_fault(locate(spider, row.db_id), row.query, timeout)
+        if fault is None:
             kept.append(row)
+        else:
+            dropped[fault] += 1
     return kept, dropped
 
 

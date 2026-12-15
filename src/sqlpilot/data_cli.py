@@ -1,6 +1,6 @@
 """Command line for the training data build: filter, select, job, join, export, release.
 
-Usage: sqlpilot-data filter|select|job|join|export|release --help
+Usage: sqlpilot-data filter|select|job|join|export|release|build --help
 Every path is an argument. Nothing here calls the network.
 """
 
@@ -24,6 +24,7 @@ from sqlpilot.spiderdata import (
     write_examples,
     write_jsonl,
 )
+from sqlpilot.traindata import Options, build
 from sqlpilot.translation import (
     LANGUAGES,
     Translated,
@@ -135,6 +136,25 @@ def _parser() -> argparse.ArgumentParser:
         help="a dev set in the Spider dev shape, repeat for each language",
     )
     _add_bird_parsers(commands)
+
+    building = commands.add_parser(
+        "build", help="write the v2 training file and its manifest"
+    )
+    for name in (
+        "spider", "spider-joined", "spider-english", "bird", "bird-db", "synsql",
+        "synsql-db", "spider-dev", "bird-dev", "out-dir",
+    ):  # fmt: skip
+        _ = building.add_argument(f"--{name}", type=Path, required=True)
+    _ = building.add_argument("--bird-translated", type=Path)
+    _ = building.add_argument(
+        "--tokenizer", type=Path, help="tokenizer.json of Qwen3.5-4B, else an estimate"
+    )
+    _ = building.add_argument(
+        "--per-language", type=int, help="cap Spider rows per translated language"
+    )
+    _ = building.add_argument("--synsql-count", type=int, default=10_000)
+    _ = building.add_argument("--synsql-prefix", type=int, default=300_000)
+    _ = building.add_argument("--seed", type=int, default=0)
     return parser
 
 
@@ -193,6 +213,12 @@ def _bird_command(args: argparse.Namespace) -> None:
         _join_table(counts, dropped, missing, tuple(args.languages))
 
 
+def _build(args: argparse.Namespace) -> None:
+    fields = {key: value for key, value in vars(args).items() if key != "command"}
+    for line in build(Options(**fields)).lines():
+        print(line)  # ruff: ignore[print] - the command's output
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -245,6 +271,8 @@ def main(argv: list[str] | None = None) -> None:
                 dict(args.dev_extra),
                 args.out,
             )
+        case "build":
+            _build(args)
         case _:
             export_train(
                 read_examples(args.rows),

@@ -2,6 +2,7 @@
 
 import json
 import re
+import sqlite3
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import sys
 from dataclasses import replace
@@ -10,11 +11,11 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from sqlpilot.card import CardOptions, ablation_reading, build_card, main, provenance
-from sqlpilot.pilot import SYSTEM_PROMPT, build_prompt
+from sqlpilot.pilot import SYSTEM_PROMPT, SYSTEM_PROMPTS, build_prompt, schema_of
 from sqlpilot.summary import Difference
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from sqlpilot.summary import Prediction
@@ -167,6 +168,41 @@ def test_the_card_says_when_base_and_tuned_were_prompted_differently(
     assert "prompted in a different format" in _run(
         tmp_path, {}, ("train_db",), "--single-turn"
     )
+
+
+def _snippet_schema_of(card: str) -> Callable[[str], str]:
+    code = re.search(r"````python\n(.*?)\n````", card, re.DOTALL)
+    assert code
+    names: dict[str, Any] = {"sqlite3": sqlite3}
+    start = code[1].index("def ")
+    stop = code[1].index("\n\n\ntokenizer =")
+    exec(code[1][start:stop], names)  # ruff: ignore[exec] - runs the card's own snippet
+    return cast("Callable[[str], str]", names["schema_of"])
+
+
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_the_card_snippet_builds_the_schema_the_pilot_scores(
+    tmp_path: Path, version: str
+) -> None:
+    db = tmp_path / "a.sqlite"
+    connection = sqlite3.connect(db)
+    _ = connection.execute('CREATE TABLE singer (id INTEGER, "full name" TEXT, n TEXT)')
+    _ = connection.execute(
+        "INSERT INTO singer VALUES (1, 'Ann  B', NULL), (2, 'Bo', NULL)"
+    )
+    connection.commit()
+    connection.close()
+    card = _run(tmp_path, {}, ("train_db",), "--prompt-version", version)
+    assert SYSTEM_PROMPTS[version] in card
+    assert _snippet_schema_of(card)(str(db)) == schema_of(db, version)
+
+
+def test_the_reproduce_commands_name_a_non_default_prompt_version(
+    tmp_path: Path,
+) -> None:
+    v1 = _run(tmp_path, {}, ("train_db",), "--prompt-version", "v1")
+    assert v1.split("## Reproduce")[1].count("--prompt-version v1") >= 2
+    assert "--prompt-version" not in _run(tmp_path, {}).split("## Reproduce")[1]
 
 
 @pytest.mark.parametrize("extra", [(), ("--adapter",), ("--single-turn",)])
@@ -693,7 +729,7 @@ def test_the_usage_shows_the_schema_format_the_answer_extraction_and_the_hint(
     tmp_path: Path,
 ) -> None:
     card = _run(tmp_path, {})
-    assert "SELECT sql FROM sqlite_master" in card
+    assert "FROM sqlite_master" in card
     assert (
         "Pass the raw CREATE TABLE statements of your database, as the eval did."
         in card
