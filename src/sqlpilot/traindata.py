@@ -398,6 +398,8 @@ def cap_tokens(
 ) -> list[tuple[Row, str, int]]:
     """Build each prompt, trimming an over-long BIRD schema, and drop rows over the cap.
 
+    The cap holds the prompt and the completion together.
+
     Returns (row, prompt, prompt tokens). A trimmed BIRD prompt is for training only.
     """
     schemas: dict[Path, str] = {}
@@ -407,12 +409,17 @@ def cap_tokens(
             schemas[row.db] = schema_of(row.db, VERSION)
         return training_prompt(schemas[row.db], row)
 
+    def answers(batch: list[Row]) -> list[int]:
+        return count([completion_of(row.sql) for row in batch])
+
     prompts = [full(row) for row in rows]
     sizes = count(prompts)
     kept: list[tuple[Row, str, int]] = []
     retry: list[Row] = []
-    for row, prompt, size in zip(rows, prompts, sizes, strict=True):
-        if size <= CAPS[row.source]:
+    for row, prompt, size, answer in zip(
+        rows, prompts, sizes, answers(rows), strict=True
+    ):
+        if size + answer <= CAPS[row.source]:
             kept.append((row, prompt, size))
         elif row.source == "bird":
             retry.append(row)
@@ -422,8 +429,10 @@ def cap_tokens(
         training_prompt(schema_of(r.db, VERSION, trim_tables(r.db, r.sql)), r)
         for r in retry
     ]
-    for row, prompt, size in zip(retry, trimmed, count(trimmed), strict=True):
-        if size <= CAPS[row.source]:
+    for row, prompt, size, answer in zip(
+        retry, trimmed, count(trimmed), answers(retry), strict=True
+    ):
+        if size + answer <= CAPS[row.source]:
             kept.append((row, prompt, size))
             report.trimmed += 1
         else:

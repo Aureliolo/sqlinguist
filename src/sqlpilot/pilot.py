@@ -520,15 +520,16 @@ def run(
     """Generate and score in batches, appending each batch to the output file."""
     done = finished(output, options.dtype)
     pending = [q for q in questions if (q.language, q.id) not in done]
+    schemas: dict[Path, str] = {}
     start = 0
     while start < len(pending):
         batch = pending[start : start + batch_size]
         start += len(batch)
+        for q in batch:
+            if q.db_path not in schemas:
+                schemas[q.db_path] = schema_of(q.db_path, options.prompt_version)
         prompts = [
-            build_prompt(
-                schema_of(q.db_path, options.prompt_version), q.question, q.evidence
-            )
-            for q in batch
+            build_prompt(schemas[q.db_path], q.question, q.evidence) for q in batch
         ]
         began = time.perf_counter()
         outputs, worked = generate_split(generate, prompts)

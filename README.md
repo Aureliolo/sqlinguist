@@ -101,6 +101,7 @@ Other flags:
 
 - `--languages en,de` sets the language list. The default is en, de, fr, ja, zh, es, vi and pt. Every language must line up with English by index, or the run stops.
 - `--extra it=/kaggle/input/ours/dev_it.json` adds a language from a dataset file in the Spider dev shape, and can be repeated. Use it for it and hi. A file ending in `.jsonl` is read as JSON Lines, so the released `data/dev_it.jsonl` and `data/dev_hi.jsonl` from the dataset work as they are. Upload them as a Kaggle dataset first.
+- `--prompt-version v1|v2` picks the system text and schema format. The default is v2. Pass `--prompt-version v1` to score a model trained on the v1 prompt, and give `sqlpilot-card` the same flag so its reproduce commands and usage snippet match.
 - `--slug SLUG` names the kernel.
 - A Kaggle session stops after 12 hours. To continue a cut-off run, attach the partial file as a dataset and add `--resume /kaggle/input/partial/predictions-NAME.jsonl`. It must carry the same name, and finished questions are not repeated.
 

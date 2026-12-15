@@ -87,6 +87,28 @@ def test_a_value_is_cut_to_60_characters_and_kept_on_one_line(tmp_path: Path) ->
     assert len(line.removeprefix("-- c: '").removesuffix("'")) == 60
 
 
+def test_a_run_builds_each_database_schema_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = singer_db(tmp_path)
+    calls: list[Path] = []
+    real = schema_of
+
+    def counting(path: Path, version: str = "v1") -> str:
+        calls.append(path)
+        return real(path, version)
+
+    monkeypatch.setattr("sqlpilot.pilot.schema_of", counting)
+    questions = [Question(n, "bird", db, "q", "SELECT 1", "") for n in range(5)]
+    run(
+        questions,
+        lambda prompts: ["SELECT 1"] * len(prompts),
+        tmp_path / "out.jsonl",
+        2,
+    )
+    assert calls == [db]
+
+
 def test_the_sampler_takes_no_question() -> None:
     code = schema_of.__code__
     assert code.co_varnames[: code.co_argcount] == ("db_path", "version", "tables")
@@ -398,6 +420,24 @@ def test_a_source_that_yields_no_rows_fails_the_build(tmp_path: Path) -> None:
     options = replace(options, spider=tmp_path / "wrong-place")
     with pytest.raises(ValueError, match="spider"):
         _ = build(options)
+
+
+def test_the_cap_counts_the_prompt_and_the_completion_together(tmp_path: Path) -> None:
+    db = singer_db(tmp_path)
+    row = Row("spider", "en", "music", db, "How many singers?", "", "SELECT 1")
+    prompt = training_prompt(schema_of(db, traindata.VERSION), row)
+    total = len(prompt) + len(completion_of(row.sql))
+
+    def count(texts: list[str]) -> list[int]:
+        return [len(t) for t in texts]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(traindata.CAPS, "spider", total - 1)
+        report = Report()
+        assert traindata.cap_tokens([row], count, report) == []
+        assert report.dropped["over_token_cap/spider"] == 1
+        patch.setitem(traindata.CAPS, "spider", total)
+        assert len(traindata.cap_tokens([row], count, Report())) == 1
 
 
 def test_a_synsql_difficulty_is_cut_to_its_share(tmp_path: Path) -> None:
