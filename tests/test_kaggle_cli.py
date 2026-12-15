@@ -174,6 +174,8 @@ def test_push_options_become_pilot_arguments() -> None:
         resume="/r",
         extra=["it=/x", "hi=/y"],
         single_turn=True,
+        keep_raw=False,
+        bare_sql=False,
         limit=None,
         bird=None,
     )
@@ -188,6 +190,8 @@ def test_push_options_become_pilot_arguments() -> None:
         resume=None,
         extra=[],
         single_turn=False,
+        keep_raw=False,
+        bare_sql=False,
         limit=None,
         bird=None,
     )
@@ -199,6 +203,8 @@ def test_push_options_become_pilot_arguments() -> None:
         resume=None,
         extra=[],
         single_turn=False,
+        keep_raw=False,
+        bare_sql=False,
         limit=50,
         bird=None,
     )
@@ -213,10 +219,30 @@ def test_push_stages_a_hub_model_and_refuses_it_with_model() -> None:
         resume=None,
         extra=[],
         single_turn=False,
+        keep_raw=False,
+        bare_sql=False,
         limit=300,
         bird=None,
     )
     assert pilot_args(parsed) == ["--hub-model", "org/Some-7B", "--limit", "300"]
+
+
+def test_push_passes_keep_raw_and_bare_sql_to_the_pilot() -> None:
+    parsed = argparse.Namespace(
+        model=None,
+        hub_model=None,
+        languages=None,
+        resume=None,
+        extra=[],
+        single_turn=False,
+        keep_raw=True,
+        bare_sql=True,
+        limit=None,
+        bird="/kaggle/input/bird-dev",
+    )
+    assert pilot_args(parsed) == [
+        "--bird", "/kaggle/input/bird-dev", "--keep-raw", "--bare-sql",
+    ]  # fmt: skip
 
 
 def test_push_refuses_a_hub_model_with_model_before_running_kaggle(
@@ -368,6 +394,8 @@ def test_a_bird_run_passes_its_folder_and_needs_a_kaggle_path() -> None:
         resume=None,
         extra=[],
         single_turn=False,
+        keep_raw=False,
+        bare_sql=False,
         limit=None,
         bird="/kaggle/input/bird-dev",
     )

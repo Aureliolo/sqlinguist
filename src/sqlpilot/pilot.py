@@ -8,10 +8,11 @@ FP16 decoding.
 
 Usage: python pilot.py [--batch-size N] [--output DIR] [--model DIR | --hub-model ID]
        [--languages en,de] [--extra LANG=FILE] [--bird DIR] [--resume FILE]
-       [--single-turn]
-       [--limit N]
+       [--single-turn] [--limit N] [--keep-raw] [--bare-sql]
 --bird DIR scores BIRD dev from DIR: label bird, evidence as the hint, BIRD's
 row-set rule.
+--keep-raw adds the raw decoded output to every row as "raw".
+--bare-sql takes an answer with no fenced block as the SQL itself.
 --limit scores the same N seeded-random question indices in every language and run.
 It scores one model: the base model, a PEFT LoRA adapter directory or a full model
 directory, or a Hub causal LM by id (--hub-model). It appends to
@@ -219,17 +220,24 @@ def _first_statement(sql: str) -> str:
     return sql
 
 
-def extract_sql(output: str) -> str:
-    """Take the last fenced block, drop comments and cut at the first statement end."""
+def extract_sql(output: str, *, bare: bool = False) -> str:
+    """Take the last fenced block, drop comments and cut at the first statement end.
+
+    With bare, an output with no fenced block is taken whole as the SQL, minus a
+    stray opening or closing fence.
+    """
     blocks = re.findall(
         rf"```(?:(?:{FENCE_TAGS})[ \t]*\r?\n|sql\b)?\s*(.*?)```",
         output,
         re.DOTALL | re.IGNORECASE,
     )
-    if not blocks:
+    if not blocks and not bare:
         return ""
+    text = (
+        blocks[-1] if blocks else re.sub(r"^\s*```\w*[ \t]*\r?\n?|```\s*$", "", output)
+    )
     try:
-        sql = str(sqlparse.format(blocks[-1], strip_comments=True))
+        sql = str(sqlparse.format(text, strip_comments=True))
     except SQLParseError:
         return ""
     return re.sub(r"\s+", " ", _first_statement(sql)).strip()
@@ -401,11 +409,18 @@ def finished(output: Path) -> set[tuple[str, int]]:
     return {(row["language"], row["id"]) for row in rows}
 
 
+@dataclass(frozen=True)
+class RunOptions:
+    keep_raw: bool = False
+    bare_sql: bool = False
+
+
 def run(
     questions: list[Question],
     generate: Callable[[list[str]], list[str]],
     output: Path,
     batch_size: int,
+    options: RunOptions = RunOptions(),
 ) -> None:
     """Generate and score in batches, appending each batch to the output file."""
     done = finished(output)
@@ -424,8 +439,10 @@ def run(
         per_question = (time.perf_counter() - began) / len(batch)
         lines: list[str] = []
         for q, text in zip(batch, outputs, strict=True):
-            prediction = "" if text is None else extract_sql(text)
-            row = {
+            prediction = (
+                "" if text is None else extract_sql(text, bare=options.bare_sql)
+            )
+            row: dict[str, str | int | float | bool | None] = {
                 "id": q.id,
                 "language": q.language,
                 "prediction": prediction,
@@ -436,6 +453,8 @@ def run(
                 "seconds": per_question,
                 "batch_size": batch_size,
             }
+            if options.keep_raw:
+                row["raw"] = text
             if text is None:
                 row["error"] = "oom"
             lines.append(json.dumps(row, ensure_ascii=False) + "\n")
@@ -511,6 +530,16 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="BIRD dev folder (dev.json, dev_databases): score it instead of Spider",
     )
+    _ = parser.add_argument(
+        "--keep-raw",
+        action="store_true",
+        help="write the raw decoded output into each row as raw",
+    )
+    _ = parser.add_argument(
+        "--bare-sql",
+        action="store_true",
+        help="accept an answer with no fenced block as the SQL",
+    )
     _ = parser.add_argument("--resume", type=Path, help="partial predictions file")
     _ = parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
     _ = parser.add_argument(
@@ -547,7 +576,13 @@ def main(argv: list[str] | None = None) -> None:
     generator = Generator(
         args.model, single_turn=args.single_turn, hub_model=args.hub_model
     )
-    run(questions, generator, output, args.batch_size)
+    run(
+        questions,
+        generator,
+        output,
+        args.batch_size,
+        RunOptions(keep_raw=args.keep_raw, bare_sql=args.bare_sql),
+    )
 
 
 if __name__ == "__main__":
