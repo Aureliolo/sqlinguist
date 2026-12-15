@@ -3,7 +3,7 @@
 Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH | --hub-model ID]
                          [--languages en,de] [--bird PATH] [--extra LANG=PATH]
                          [--resume PATH] [--single-turn] [--keep-raw] [--bare-sql]
-                         [--limit N] [--slug SLUG] [--public]
+                         [--prompt-version v1|v2] [--limit N] [--slug SLUG] [--public]
        pilot-kaggle pull --user NAME --out DIR [--slug SLUG]
 Needs KAGGLE_API_TOKEN in the environment.
 """
@@ -19,7 +19,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from sqlpilot.pilot import hub_id
+from sqlpilot.pilot import DEFAULT_PROMPT_VERSION, SYSTEM_PROMPTS, hub_id
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -129,6 +129,9 @@ def pilot_args(args: argparse.Namespace) -> list[str]:
         "--bird": args.bird,
         "--resume": args.resume,
         "--limit": None if args.limit is None else str(args.limit),
+        "--prompt-version": None
+        if args.prompt_version == DEFAULT_PROMPT_VERSION
+        else args.prompt_version,
     }
     given = [
         x for key, value in options.items() if value is not None for x in (key, value)
@@ -196,6 +199,11 @@ def main(argv: list[str] | None = None) -> None:
         "--bare-sql",
         action="store_true",
         help="accept an answer with no fenced block as the SQL",
+    )
+    _ = push.add_argument(
+        "--prompt-version",
+        choices=sorted(SYSTEM_PROMPTS),
+        default=DEFAULT_PROMPT_VERSION,
     )
     _ = push.add_argument("--slug", type=slug_arg, default=SLUG)
     _ = push.add_argument(

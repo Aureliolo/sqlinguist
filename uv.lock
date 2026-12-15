@@ -1453,12 +1453,15 @@ wheels = [
 name = "sqlpilot"
 version = "0.1.0"
 source = { editable = "." }
-default-groups = ["charts", "dev"]
+default-groups = ["build", "charts", "dev"]
 dependencies = [
     { name = "sqlparse" },
 ]
 
 [package.dev-dependencies]
+build = [
+    { name = "tokenizers" },
+]
 charts = [
     { name = "matplotlib" },
 ]
@@ -1487,6 +1490,7 @@ gpu = [
 requires-dist = [{ name = "sqlparse", specifier = ">=0.6.1" }]
 
 [package.metadata.requires-dev]
+build = [{ name = "tokenizers", specifier = "<1" }]
 charts = [{ name = "matplotlib", specifier = ">=3.11.2" }]
 dev = [
     { name = "kaggle", specifier = ">=2.2.5" },

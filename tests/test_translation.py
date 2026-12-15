@@ -374,7 +374,7 @@ def test_export_writes_raw_rows_and_holds_out_whole_databases(tmp_path: Path) ->
     export_train([DUTCH], [], spider, out)
     raw = read_jsonl(out / "train-raw.jsonl")
     messages = read_jsonl(out / "train.jsonl")[0]["messages"]
-    assert chat_messages(messages[1]["content"], single_turn=True) == [
+    assert chat_messages(messages[1]["content"], single_turn=True, version="v1") == [
         {"role": "user", "content": raw[0]["prompt"]}
     ]
     assert raw[0]["completion"] == f"```sql\n{DUTCH.query}\n```"
@@ -386,7 +386,7 @@ def test_export_writes_raw_rows_and_holds_out_whole_databases(tmp_path: Path) ->
 
 
 def test_the_default_eval_keeps_a_separate_system_turn() -> None:
-    assert chat_messages("q", single_turn=False) == [
+    assert chat_messages("q", single_turn=False, version="v1") == [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": "q"},
     ]

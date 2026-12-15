@@ -166,6 +166,23 @@ def test_push_stages_kaggle_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(ran) == 1
 
 
+def test_a_prompt_version_other_than_the_default_reaches_the_pilot() -> None:
+    parsed = argparse.Namespace(
+        model=None,
+        hub_model=None,
+        languages=None,
+        resume=None,
+        extra=[],
+        single_turn=False,
+        keep_raw=False,
+        bare_sql=False,
+        limit=None,
+        prompt_version="v1",
+        bird=None,
+    )
+    assert pilot_args(parsed) == ["--prompt-version", "v1"]
+
+
 def test_push_options_become_pilot_arguments() -> None:
     parsed = argparse.Namespace(
         model="/m",
@@ -177,6 +194,7 @@ def test_push_options_become_pilot_arguments() -> None:
         keep_raw=False,
         bare_sql=False,
         limit=None,
+        prompt_version="v2",
         bird=None,
     )
     assert pilot_args(parsed) == [
@@ -193,6 +211,7 @@ def test_push_options_become_pilot_arguments() -> None:
         keep_raw=False,
         bare_sql=False,
         limit=None,
+        prompt_version="v2",
         bird=None,
     )
     assert pilot_args(empty) == []
@@ -206,6 +225,7 @@ def test_push_options_become_pilot_arguments() -> None:
         keep_raw=False,
         bare_sql=False,
         limit=50,
+        prompt_version="v2",
         bird=None,
     )
     assert pilot_args(limited) == ["--limit", "50"]
@@ -222,6 +242,7 @@ def test_push_stages_a_hub_model_and_refuses_it_with_model() -> None:
         keep_raw=False,
         bare_sql=False,
         limit=300,
+        prompt_version="v2",
         bird=None,
     )
     assert pilot_args(parsed) == ["--hub-model", "org/Some-7B", "--limit", "300"]
@@ -238,6 +259,7 @@ def test_push_passes_keep_raw_and_bare_sql_to_the_pilot() -> None:
         keep_raw=True,
         bare_sql=True,
         limit=None,
+        prompt_version="v2",
         bird="/kaggle/input/bird-dev",
     )
     assert pilot_args(parsed) == [
@@ -397,6 +419,7 @@ def test_a_bird_run_passes_its_folder_and_needs_a_kaggle_path() -> None:
         keep_raw=False,
         bare_sql=False,
         limit=None,
+        prompt_version="v2",
         bird="/kaggle/input/bird-dev",
     )
     assert pilot_args(parsed) == [

@@ -8,7 +8,7 @@ FP16 decoding.
 
 Usage: python pilot.py [--batch-size N] [--dtype float16|bfloat16] [--output DIR]
        [--model DIR | --hub-model ID] [--languages en,de] [--extra LANG=FILE]
-       [--bird DIR] [--resume FILE]
+       [--bird DIR] [--resume FILE] [--prompt-version v1|v2]
        [--single-turn] [--limit N] [--keep-raw] [--bare-sql]
 --bird DIR scores BIRD dev from DIR: label bird, evidence as the hint, BIRD's
 row-set rule.
@@ -27,11 +27,13 @@ import json
 import random
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
 import time
 import urllib.request
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -41,7 +43,7 @@ from sqlparse.exceptions import SQLParseError
 from sqlpilot.execacc import bird_match, execution_match, open_readonly
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Collection, Mapping
 
 QUOTES = {"'": "'", '"': '"', "`": "`", "[": "]"}
 FENCE_TAGS = "sql|sqlite|sqlite3|mysql|postgresql|postgres|pgsql|plsql|tsql"
@@ -70,6 +72,20 @@ Rules:
 - Do not explain your reasoning and do not write any text outside the code block.
 """
 
+
+SYSTEM_PROMPT_V2 = (
+    SYSTEM_PROMPT
+    + """- Use SQLite syntax only: no YEAR() or other MySQL function, use strftime.
+- Cast to REAL before dividing, so ratios and percentages are not rounded down.
+- Quote a table or column name with a space or odd character in "" or backticks.
+- When the hint gives a literal value or a formula, use it as given.
+"""
+)
+SYSTEM_PROMPTS = {"v1": SYSTEM_PROMPT, "v2": SYSTEM_PROMPT_V2}
+DEFAULT_PROMPT_VERSION = "v2"
+TABLE_SQL = "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql NOT NULL"
+VALUES_PER_COLUMN = 3
+VALUE_CHARS = 60
 
 # Allocation failures torch raises as a plain RuntimeError instead of OutOfMemoryError.
 _ALLOCATION_FAILURES = (
@@ -195,18 +211,71 @@ def limit_questions(questions: list[Question], limit: int) -> list[Question]:
     return [q for q in questions if q.id in chosen]
 
 
-def schema_of(db_path: Path) -> str:
+def quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _example_values(connection: sqlite3.Connection, table: str) -> list[str]:
+    """Comment lines with the first distinct non-null values of each column.
+
+    The values depend on the database only, never on a question. LIMIT inside the
+    query lets SQLite stop at the third distinct value instead of scanning the table.
+    """
+    lines: list[str] = []
+    columns = cast(
+        "list[tuple[int, str]]",
+        [row[:2] for row in connection.execute(f"PRAGMA table_info({quote(table)})")],
+    )
+    quoted = quote(table)
+    for _, column in columns:
+        name = quote(column)
+        query = f"SELECT DISTINCT {name} FROM {quoted} "  # ruff: ignore[suspicious-sql-string-construction] - quoted identifiers cannot be bound
+        query += f"WHERE {name} IS NOT NULL LIMIT {VALUES_PER_COLUMN}"
+        try:
+            found = connection.execute(query).fetchall()
+        except sqlite3.Error:
+            continue
+        shown = [
+            "<blob>"
+            if isinstance(value, bytes)
+            else f"'{' '.join(str(value)[:VALUE_CHARS].split())}'"
+            if isinstance(value, str)
+            else str(value)
+            for (value,) in found
+        ]
+        if shown:
+            lines.append(f"-- {column}: {', '.join(shown)}")
+    return lines
+
+
+def schema_of(
+    db_path: Path,
+    version: str = "v1",
+    tables: Collection[str] | None = None,
+) -> str:
+    """CREATE TABLE text, from v2 on with example values after each table.
+
+    tables keeps only those tables, for a training prompt that trims a huge schema.
+    Dev, scoring and demo prompts pass none and keep every table.
+    """
     connection = open_readonly(db_path)
+    connection.text_factory = partial(bytes.decode, errors="ignore")
     try:
         rows = cast(
-            "list[tuple[str]]",
-            connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL"
-            ).fetchall(),
+            "list[tuple[str, str]]",
+            connection.execute(TABLE_SQL).fetchall(),
         )
+        parts = [
+            "\n".join([
+                sql.replace("\r\n", "\n"),
+                *(_example_values(connection, name) if version != "v1" else []),
+            ])
+            for name, sql in rows
+            if tables is None or name in tables
+        ]
     finally:
         connection.close()
-    return "\n\n".join(sql.replace("\r\n", "\n") for (sql,) in rows)
+    return "\n\n".join(parts)
 
 
 def build_prompt(schema: str, question: str, hint: str = "") -> str:
@@ -259,7 +328,7 @@ class Generator:
     it is and spread over the GPUs.
     """
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - one keyword per scorer option
         self,
         model_dir: Path | None = None,
         max_new_tokens: int = 2048,
@@ -267,9 +336,11 @@ class Generator:
         single_turn: bool = False,
         hub_model: str | None = None,
         dtype: str = "float16",
+        prompt_version: str = DEFAULT_PROMPT_VERSION,
     ) -> None:
         super().__init__()
         self._single_turn = single_turn
+        self._version = prompt_version
         adapter = (
             model_dir
             if model_dir and (model_dir / "adapter_config.json").exists()
@@ -339,7 +410,9 @@ class Generator:
     def __call__(self, prompts: list[str]) -> list[str]:
         texts = [
             self._tokenizer.apply_chat_template(
-                chat_messages(prompt, single_turn=self._single_turn),
+                chat_messages(
+                    prompt, single_turn=self._single_turn, version=self._version
+                ),
                 tokenize=False,
                 add_generation_prompt=True,
                 enable_thinking=False,
@@ -368,15 +441,18 @@ class Generator:
         )
 
 
-def chat_messages(prompt: str, *, single_turn: bool) -> list[dict[str, str]]:
+def chat_messages(
+    prompt: str, *, single_turn: bool, version: str = DEFAULT_PROMPT_VERSION
+) -> list[dict[str, str]]:
     """Build the turns the eval sends.
 
     single_turn puts the system text in the user turn, as train-raw.jsonl does.
     """
+    system = SYSTEM_PROMPTS[version]
     if single_turn:
-        return [{"role": "user", "content": f"{SYSTEM_PROMPT}\n\n{prompt}"}]
+        return [{"role": "user", "content": f"{system}\n\n{prompt}"}]
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system},
         {"role": "user", "content": prompt},
     ]
 
@@ -431,6 +507,7 @@ class RunOptions:
     keep_raw: bool = False
     bare_sql: bool = False
     dtype: str = "float16"
+    prompt_version: str = DEFAULT_PROMPT_VERSION
 
 
 def run(
@@ -448,7 +525,10 @@ def run(
         batch = pending[start : start + batch_size]
         start += len(batch)
         prompts = [
-            build_prompt(schema_of(q.db_path), q.question, q.evidence) for q in batch
+            build_prompt(
+                schema_of(q.db_path, options.prompt_version), q.question, q.evidence
+            )
+            for q in batch
         ]
         began = time.perf_counter()
         outputs, worked = generate_split(generate, prompts)
@@ -565,6 +645,11 @@ def main(argv: list[str] | None = None) -> None:
         default="float16",
         help="weight precision; float16 is what the Kaggle T4 runs",
     )
+    _ = parser.add_argument(
+        "--prompt-version",
+        choices=sorted(SYSTEM_PROMPTS),
+        default=DEFAULT_PROMPT_VERSION,
+    )
     _ = parser.add_argument("--resume", type=Path, help="partial predictions file")
     _ = parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
     _ = parser.add_argument(
@@ -603,13 +688,19 @@ def main(argv: list[str] | None = None) -> None:
         single_turn=args.single_turn,
         hub_model=args.hub_model,
         dtype=args.dtype,
+        prompt_version=args.prompt_version,
     )
     run(
         questions,
         generator,
         output,
         args.batch_size,
-        RunOptions(keep_raw=args.keep_raw, bare_sql=args.bare_sql, dtype=args.dtype),
+        RunOptions(
+            keep_raw=args.keep_raw,
+            bare_sql=args.bare_sql,
+            dtype=args.dtype,
+            prompt_version=args.prompt_version,
+        ),
     )
 
 
