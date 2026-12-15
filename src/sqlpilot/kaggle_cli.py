@@ -2,7 +2,8 @@
 
 Usage: pilot-kaggle push --user NAME [--dataset REF] [--model PATH | --hub-model ID]
                          [--languages en,de] [--extra LANG=PATH] [--resume PATH]
-                         [--single-turn] [--limit N] [--slug SLUG] [--public]
+                         [--single-turn] [--keep-raw] [--limit N] [--slug SLUG]
+                         [--public]
        pilot-kaggle pull --user NAME --out DIR [--slug SLUG]
 Needs KAGGLE_API_TOKEN in the environment.
 """
@@ -130,7 +131,14 @@ def pilot_args(args: argparse.Namespace) -> list[str]:
         x for key, value in options.items() if value is not None for x in (key, value)
     ]
     extra = cast("list[str]", args.extra)
-    flags = ["--single-turn"] if args.single_turn else []
+    flags = [
+        flag
+        for flag, wanted in (
+            ("--single-turn", args.single_turn),
+            ("--keep-raw", args.keep_raw),
+        )
+        if wanted
+    ]
     return given + [x for value in extra for x in ("--extra", value)] + flags
 
 
@@ -172,6 +180,11 @@ def main(argv: list[str] | None = None) -> None:
         "--single-turn",
         action="store_true",
         help="system text in the user turn, for a train-raw.jsonl model",
+    )
+    _ = push.add_argument(
+        "--keep-raw",
+        action="store_true",
+        help="write the raw model output into each prediction row",
     )
     _ = push.add_argument("--slug", type=slug_arg, default=SLUG)
     _ = push.add_argument(

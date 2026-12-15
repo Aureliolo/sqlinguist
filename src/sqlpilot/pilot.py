@@ -8,7 +8,8 @@ FP16 decoding.
 
 Usage: python pilot.py [--batch-size N] [--output DIR] [--model DIR | --hub-model ID]
        [--languages en,de] [--extra LANG=FILE] [--resume FILE] [--single-turn]
-       [--limit N]
+       [--limit N] [--keep-raw]
+--keep-raw adds the raw decoded output to every row as "raw".
 --limit scores the same N seeded-random question indices in every language and run.
 It scores one model: the base model, a PEFT LoRA adapter directory or a full model
 directory, or a Hub causal LM by id (--hub-model). It appends to
@@ -375,6 +376,8 @@ def run(
     generate: Callable[[list[str]], list[str]],
     output: Path,
     batch_size: int,
+    *,
+    keep_raw: bool = False,
 ) -> None:
     """Generate and score in batches, appending each batch to the output file."""
     done = finished(output)
@@ -392,7 +395,7 @@ def run(
         lines: list[str] = []
         for q, text in zip(batch, outputs, strict=True):
             prediction = "" if text is None else extract_sql(text)
-            row = {
+            row: dict[str, str | int | float | bool | None] = {
                 "id": q.id,
                 "language": q.language,
                 "prediction": prediction,
@@ -401,6 +404,8 @@ def run(
                 "seconds": per_question,
                 "batch_size": batch_size,
             }
+            if keep_raw:
+                row["raw"] = text
             if text is None:
                 row["error"] = "oom"
             lines.append(json.dumps(row, ensure_ascii=False) + "\n")
@@ -466,6 +471,11 @@ def main(argv: list[str] | None = None) -> None:
         type=int,
         help="score only N question indices, the same in every language and run",
     )
+    _ = parser.add_argument(
+        "--keep-raw",
+        action="store_true",
+        help="write the raw decoded output into each row as raw",
+    )
     _ = parser.add_argument("--resume", type=Path, help="partial predictions file")
     _ = parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
     _ = parser.add_argument(
@@ -498,7 +508,7 @@ def main(argv: list[str] | None = None) -> None:
     generator = Generator(
         args.model, single_turn=args.single_turn, hub_model=args.hub_model
     )
-    run(questions, generator, output, args.batch_size)
+    run(questions, generator, output, args.batch_size, keep_raw=args.keep_raw)
 
 
 if __name__ == "__main__":

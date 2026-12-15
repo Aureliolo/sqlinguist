@@ -173,6 +173,7 @@ def test_push_options_become_pilot_arguments() -> None:
         resume="/r",
         extra=["it=/x", "hi=/y"],
         single_turn=True,
+        keep_raw=False,
         limit=None,
     )
     assert pilot_args(parsed) == [
@@ -186,6 +187,7 @@ def test_push_options_become_pilot_arguments() -> None:
         resume=None,
         extra=[],
         single_turn=False,
+        keep_raw=False,
         limit=None,
     )
     assert pilot_args(empty) == []
@@ -196,6 +198,7 @@ def test_push_options_become_pilot_arguments() -> None:
         resume=None,
         extra=[],
         single_turn=False,
+        keep_raw=False,
         limit=50,
     )
     assert pilot_args(limited) == ["--limit", "50"]
@@ -209,9 +212,24 @@ def test_push_stages_a_hub_model_and_refuses_it_with_model() -> None:
         resume=None,
         extra=[],
         single_turn=False,
+        keep_raw=False,
         limit=300,
     )
     assert pilot_args(parsed) == ["--hub-model", "org/Some-7B", "--limit", "300"]
+
+
+def test_push_passes_keep_raw_to_the_pilot() -> None:
+    parsed = argparse.Namespace(
+        model=None,
+        hub_model=None,
+        languages=None,
+        resume=None,
+        extra=[],
+        single_turn=False,
+        keep_raw=True,
+        limit=None,
+    )
+    assert pilot_args(parsed) == ["--keep-raw"]
 
 
 def test_push_refuses_a_hub_model_with_model_before_running_kaggle(
