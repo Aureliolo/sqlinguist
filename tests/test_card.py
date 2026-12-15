@@ -111,6 +111,7 @@ def test_front_matter_for_a_full_model_and_for_an_adapter(tmp_path: Path) -> Non
     assert "library_name: transformers" in head
     assert "lora" not in head
     assert "pipeline_tag: text-generation" in head
+    assert "- adaption\n- autoscientist\n" in head
     assert '- "en"\n- "de"\n- "it"\n' in head
     assert "value: 50.0" in head
     adapter = _run(tmp_path, {}, ("train_db",), "--adapter").split("---")[1]
@@ -944,7 +945,7 @@ def test_optional_training_keys_are_printed_when_given(tmp_path: Path) -> None:
 
 def test_the_snippet_opens_the_database_read_only_with_a_worked_example() -> None:
     card = _card({"en": (4, 2)})
-    assert 'sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)' in card
+    assert 'sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)' in card
     assert "concert_singer" in card
     assert '"How many singers do we have?"' in card
     assert "SELECT count(*) FROM singer" in card
@@ -1137,3 +1138,78 @@ def test_bird_rows_get_their_own_section_and_stay_out_of_the_spider_numbers() ->
     assert "bird" not in card.split("### BIRD dev (English)")[0].lower().replace(
         "bird dev", ""
     )
+
+
+def test_bird_overlap_adds_accuracy_without_the_named_databases() -> None:
+    bird = _answers({"bird": range(40)}, 4)
+    options = replace(
+        _options(),
+        bird=(("OmniSQL-7B", bird),),
+        bird_overlap=("formula_1",),
+        bird_db_ids=tuple("formula_1" if i < 10 else "other" for i in range(40)),
+    )
+    card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
+    assert "| Accuracy without overlap |" in card
+    assert "| 23.3% (7) |" in card
+    assert "formula_1 (10 of 40 questions)" in card
+    assert "Accuracy without overlap" not in _card({"en": (4, 2)})
+
+
+def test_bird_trained_changes_the_training_sentence() -> None:
+    bird = _answers({"bird": range(40)}, 4)
+    options = replace(_options(), bird=(("OmniSQL-7B", bird),), bird_trained=True)
+    card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
+    assert "never trained on BIRD" not in card
+    assert "birdsql/bird23-train-filtered" in card
+    assert "hints kept in English" in card
+
+
+def test_bird_overlap_needs_bird_predictions_and_dev(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    required = [
+        "--dev-json", "d.json", "--training", "t.json", "--hf-dataset", "x/y",
+        "--license", "mit", "--model-id", "x/m", "--out", str(tmp_path),
+    ]  # fmt: skip
+    for extra in (["--bird", "L=p"], ["--bird-dev", "d.json"], []):
+        with pytest.raises(SystemExit):
+            main(["a", "b", *required, "--bird-overlap", "formula_1", *extra])
+        assert "--bird-overlap needs --bird and --bird-dev" in capsys.readouterr().err
+
+
+def test_bird_overlap_database_missing_from_the_dev_file_is_refused() -> None:
+    options = replace(
+        _options(),
+        bird=(("OmniSQL-7B", _answers({"bird": range(40)}, 4)),),
+        bird_overlap=("formula1",),
+        bird_db_ids=("formula_1",) * 40,
+    )
+    with pytest.raises(ValueError, match="formula1"):
+        _ = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
+
+
+def test_bird_dev_file_shorter_than_the_predictions_is_refused() -> None:
+    options = replace(
+        _options(),
+        bird=(("OmniSQL-7B", _answers({"bird": range(40)}, 4)),),
+        bird_overlap=("formula_1",),
+        bird_db_ids=("formula_1",) * 20,
+    )
+    with pytest.raises(ValueError, match="20 questions"):
+        _ = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
+
+
+def test_bird_trained_card_does_not_claim_spider_only_training_or_no_hints() -> None:
+    options = replace(
+        _options(),
+        bird=(("OmniSQL-7B", _answers({"bird": range(40)}, 4)),),
+        bird_trained=True,
+    )
+    card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
+    assert "Hints are untested" not in card
+
+
+def test_bird_trained_training_data_names_both_sources(tmp_path: Path) -> None:
+    card = _run(tmp_path, {}, ("a", "b"), "--bird-trained")
+    assert "2 Spider and BIRD train databases" in card
+    assert "come from Spider and BIRD" in card

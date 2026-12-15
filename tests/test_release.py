@@ -144,6 +144,8 @@ def test_the_card_names_languages_and_counts_them_from_the_data(tmp_path: Path) 
     for line in (
         "pretty_name:",
         "- text-to-sql",
+        "- adaption",
+        "- autoscientist",
         "multilinguality:",
         "source_datasets:",
     ):
