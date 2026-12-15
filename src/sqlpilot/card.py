@@ -112,6 +112,11 @@ SCHEMA_NOTE = (
     "Pass the raw CREATE TABLE statements of your database, as the eval did."
     " Training and scoring always used 'Hint: None'. Hints are untested."
 )
+SCHEMA_NOTE_BIRD = (
+    "Pass the raw CREATE TABLE statements of your database, as the eval did."
+    " Spider training and scoring used 'Hint: None'. BIRD training and scoring used"
+    " the question evidence as the hint."
+)
 ANSWER_NOTE = (
     "The model nearly always answers with one query in a sql code block. Take the"
     " last block. The scorer cuts at the first statement end outside quotes, and the"
@@ -441,7 +446,7 @@ def _usage(options: CardOptions, training: dict[str, Any]) -> list[str]:
         'print(blocks[-1].split(";")[0].strip() if blocks else answer)',
         "````",
         "",
-        SCHEMA_NOTE,
+        SCHEMA_NOTE_BIRD if options.bird_trained else SCHEMA_NOTE,
         "",
         ANSWER_NOTE,
         "",
@@ -514,19 +519,24 @@ def _disjoint(dev_json: Path, rows: list[dict[str, Any]]) -> str:
 
 
 def _training_data(
-    rows: list[dict[str, Any]], training: dict[str, Any], hf_dataset: str
+    rows: list[dict[str, Any]],
+    training: dict[str, Any],
+    hf_dataset: str,
+    *,
+    bird_trained: bool = False,
 ) -> str:
     counts = Counter(row["language"] for row in rows if "language" in row)
     languages = sorted(counts, key=lambda language: (language != BASELINE, language))
     source = str(training.get("source", "")).rstrip(".")
+    sources = "Spider and BIRD" if bird_trained else "Spider"
     parts = [
         (
             f"The model was trained on {len(rows):,} rows from"
-            f" {len({row['db_id'] for row in rows})} Spider train databases."
+            f" {len({row['db_id'] for row in rows})} {sources} train databases."
         ),
         f"Source: {source}." if source else "",
         f"Data: [{hf_dataset}](https://huggingface.co/datasets/{hf_dataset}).",
-        "Training and test sets both come from Spider, so the gains are in-domain.",
+        f"Training and test sets both come from {sources}, so the gains are in-domain.",
     ]
     table = [
         "<details>",
@@ -1043,6 +1053,17 @@ def _bird(options: CardOptions) -> list[str]:
         msg = "BIRD files answered different questions"
         raise ValueError(msg)
     overlap = set(options.bird_overlap)
+    if overlap:
+        if missing := sorted(overlap - set(options.bird_db_ids)):
+            msg = f"overlap databases not in the BIRD dev file: {', '.join(missing)}"
+            raise ValueError(msg)
+        last = max(p["id"] for p in bird_only[0])
+        if last >= len(options.bird_db_ids):
+            msg = (
+                f"BIRD dev file has {len(options.bird_db_ids)} questions but the"
+                f" predictions reach id {last}"
+            )
+            raise ValueError(msg)
     kept = {i for i, db in enumerate(options.bird_db_ids) if db not in overlap}
     lines = [
         [
@@ -1592,7 +1613,9 @@ def main(argv: list[str] | None = None) -> None:
             adapter=args.adapter,
             single_turn=args.single_turn,
             base_single_turn=args.base_single_turn,
-            training_data=_training_data(rows, training, args.hf_dataset),
+            training_data=_training_data(
+                rows, training, args.hf_dataset, bird_trained=args.bird_trained
+            ),
             data_licence=_data_licence(args.dataset_card) if args.dataset_card else "",
             others=tuple((label, load(path)) for label, path in args.other),
             code_url=args.code_url,
