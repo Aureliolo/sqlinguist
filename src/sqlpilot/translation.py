@@ -19,20 +19,20 @@ from typing import TYPE_CHECKING, cast
 import sqlparse
 
 from sqlpilot.pilot import SYSTEM_PROMPT, build_prompt, schema_of
-from sqlpilot.spiderdata import db_path, write_jsonl
+from sqlpilot.spiderdata import Example, db_path, write_jsonl
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping, Sequence
     from pathlib import Path
 
+    from sqlpilot.birddata import BirdRow
     from sqlpilot.execacc import Token
-    from sqlpilot.spiderdata import Example
 
 LANGUAGES = ("de", "fr", "es", "ja", "zh", "vi", "it", "pt", "hi")
 STRING = re.compile(r"'([^']*)'|\"([^\"]*)\"")
 NUMBER = re.compile(r"(?<![A-Za-z0-9_.])[0-9]+(?:\.[0-9]+)?(?![A-Za-z0-9_])")
 PLACEHOLDER = re.compile(r"\[V\d+\]")
-AUDIT_SIZE = 100
+EVIDENCE_QUOTED = re.compile(r"(?<!\w)'([^']+)'(?!\w)")AUDIT_SIZE = 100
 AUDIT_SEED = 0
 CODE_LIKE = re.compile(r"_|\d|.[A-Z]")
 LATIN_WORD = re.compile(r"[A-Za-z]+")
@@ -324,6 +324,56 @@ def join_translations(
         language: len(by_id) - len(returned[language]) for language in languages
     })
     return kept, dropped, +missing
+
+
+def bird_examples(rows: Iterable[BirdRow]) -> list[Example]:
+    """Rows for write_job and join_translations, with hint literals masked too.
+
+    The quoted values of the hint are appended to the query text, so the existing
+    masking and literal checks cover them. The hint itself never goes up.
+    """
+    return [
+        Example(
+            row.index,
+            row.db_id,
+            row.question,
+            "".join([
+                row.query,
+                *(f" '{v}'" for v in EVIDENCE_QUOTED.findall(row.evidence)),
+            ]),
+            row.hardness,
+        )
+        for row in rows
+    ]
+
+
+def join_bird(
+    rows: Iterable[BirdRow],
+    translated: Sequence[Mapping[str, str | None]],
+    languages: tuple[str, ...] = LANGUAGES,
+) -> tuple[list[dict[str, object]], Counter[tuple[str, str]], Counter[str]]:
+    """Join like join_translations, then give each row its real SQL and English hint."""
+    rows = list(rows)
+    by_index = {row.index: row for row in rows}
+    kept, dropped, missing = join_translations(
+        bird_examples(rows), translated, languages
+    )
+    return (
+        [
+            {
+                "db_id": row.db_id,
+                "question": row.question,
+                "evidence": by_index[row.id].evidence,
+                "SQL": by_index[row.id].query,
+                "language": row.language,
+                "source_index": row.id,
+                "question_en": row.question_en,
+            }
+            for row in kept
+        ],
+        dropped,
+        missing,
+    )
 
 
 def export_train(
