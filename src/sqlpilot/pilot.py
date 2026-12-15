@@ -71,6 +71,14 @@ Rules:
 """
 
 
+# Allocation failures torch raises as a plain RuntimeError instead of OutOfMemoryError.
+_ALLOCATION_FAILURES = (
+    "CUBLAS_STATUS_ALLOC_FAILED",
+    "unable to find an engine to execute this computation",
+    "bad allocation",
+)
+
+
 class GenerationOutOfMemoryError(Exception):
     """Raised by a generator when a batch ran out of GPU memory."""
 
@@ -350,7 +358,7 @@ class Generator:
         except self._torch.cuda.OutOfMemoryError as error:
             raise GenerationOutOfMemoryError from error
         except RuntimeError as error:
-            if "CUBLAS_STATUS_ALLOC_FAILED" not in str(error):
+            if not any(marker in str(error) for marker in _ALLOCATION_FAILURES):
                 raise
             raise GenerationOutOfMemoryError from error
         new_tokens = generated[:, batch["input_ids"].shape[1] :]
