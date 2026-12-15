@@ -118,6 +118,8 @@ def test_the_sql_is_extracted_from_the_model_output(output: str, sql: str) -> No
             "SELECT name FROM shop WHERE shop_id NOT IN (SELECT shop_id FROM hiring)",
         ),
         ("SELECT 1; SELECT 2", "SELECT 1"),
+        ("SELECT 1\n```", "SELECT 1"),
+        ("```sql\nSELECT name FROM singer", "SELECT name FROM singer"),
     ],
 )
 def test_a_bare_answer_is_the_sql_only_when_asked(output: str, sql: str) -> None:

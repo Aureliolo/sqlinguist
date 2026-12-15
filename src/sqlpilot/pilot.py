@@ -193,7 +193,8 @@ def _first_statement(sql: str) -> str:
 def extract_sql(output: str, *, bare: bool = False) -> str:
     """Take the last fenced block, drop comments and cut at the first statement end.
 
-    With bare, an output with no fenced block is taken whole as the SQL.
+    With bare, an output with no fenced block is taken whole as the SQL, minus a
+    stray opening or closing fence.
     """
     blocks = re.findall(
         rf"```(?:(?:{FENCE_TAGS})[ \t]*\r?\n|sql\b)?\s*(.*?)```",
@@ -202,10 +203,11 @@ def extract_sql(output: str, *, bare: bool = False) -> str:
     )
     if not blocks and not bare:
         return ""
+    text = (
+        blocks[-1] if blocks else re.sub(r"^\s*```\w*[ \t]*\r?\n?|```\s*$", "", output)
+    )
     try:
-        sql = str(
-            sqlparse.format(blocks[-1] if blocks else output, strip_comments=True)
-        )
+        sql = str(sqlparse.format(text, strip_comments=True))
     except SQLParseError:
         return ""
     return re.sub(r"\s+", " ", _first_statement(sql)).strip()
