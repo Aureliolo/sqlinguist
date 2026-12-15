@@ -346,7 +346,12 @@ class FakeBatch(UserDict[str, Any]):
 
 @pytest.mark.parametrize(
     "error",
-    [FakeOutOfMemoryError(), RuntimeError("CUBLAS_STATUS_ALLOC_FAILED when calling")],
+    [
+        FakeOutOfMemoryError(),
+        RuntimeError("CUBLAS_STATUS_ALLOC_FAILED when calling"),
+        RuntimeError("GET was unable to find an engine to execute this computation"),
+        RuntimeError("bad allocation"),
+    ],
 )
 def test_a_torch_out_of_memory_becomes_a_generation_out_of_memory(
     monkeypatch: pytest.MonkeyPatch, error: Exception

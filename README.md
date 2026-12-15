@@ -126,7 +126,7 @@ The same `pilot.py` runs on a local NVIDIA GPU with at least 14 GB free. The `gp
 
 ```
 uv sync --group gpu
-export HF_HOME=CACHE_DIR USE_HUB_KERNELS=0
+export HF_HOME=CACHE_DIR USE_HUB_KERNELS=0 CC=PATH_TO_CL_EXE
 uv run --group gpu python src/sqlpilot/pilot.py --data DATA --languages en --extra en=DATA/multispider/dev_en.json --single-turn --limit 64 --batch-size 32 --output out-local
 uv run --group gpu python src/sqlpilot/pilot.py --bird BIRD_DEV --single-turn --limit 20 --batch-size 10 --output out-local
 ```
@@ -134,7 +134,7 @@ uv run --group gpu python src/sqlpilot/pilot.py --bird BIRD_DEV --single-turn --
 - `DATA` holds `spider/database` and `multispider/with_english_value`, as on Kaggle. A language file can be passed with `--extra` instead of downloaded.
 - `HF_HOME` is where model weights are cached. `USE_HUB_KERNELS=0` stops transformers fetching hub kernels that need triton, which Windows lacks.
 - `--dtype float16` is the default and gives the Kaggle predictions. `--dtype bfloat16` is for GPUs where that is wanted, and changes a few predictions.
-- Qwen3.5 uses flash-linear-attention through triton. On Windows set `CC` to the full path of MSVC's `cl.exe` (Visual Studio Build Tools), since triton's bundled compiler cannot build against Python 3.15 and MinGW gcc fails on triton's `\\?\` paths. The first run compiles kernels and is slow. causal-conv1d has no Windows wheel and stays on its PyTorch fallback.
+- Qwen3.5 uses flash-linear-attention through triton. On Windows `CC` must be the full path of MSVC's `cl.exe` (Visual Studio Build Tools), since triton's bundled compiler cannot build against Python 3.15 and MinGW gcc fails on triton's `\\?\` paths. The first run compiles kernels and is slow. causal-conv1d has no Windows wheel and stays on its PyTorch fallback.
 - Batch sizes that fit a 24 GB card: 32 for Spider (a request for 64 is halved) and 10 for BIRD. BIRD at 20 fails to allocate.
 
 ### Summarise, chart and publish
