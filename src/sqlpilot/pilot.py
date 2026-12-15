@@ -395,8 +395,11 @@ def generate_split(
     return merged, min(first_size, second_size)
 
 
-def finished(output: Path) -> set[tuple[str, int]]:
-    """Read the keys already written, dropping a last line cut off by a killed run."""
+def finished(output: Path, dtype: str = "float16") -> set[tuple[str, int]]:
+    """Read the keys already written, dropping a last line cut off by a killed run.
+
+    Rows without a dtype come from the float16 Kaggle run. Another precision is refused.
+    """
     if not output.exists():
         return set()
     lines = output.read_text(encoding="utf-8").splitlines()
@@ -408,6 +411,10 @@ def finished(output: Path) -> set[tuple[str, int]]:
             "".join(f"{x}\n" for x in lines), encoding="utf-8", newline="\n"
         )
     rows = [json.loads(line) for line in lines]
+    for row in rows:
+        if row.get("dtype", "float16") != dtype:
+            msg = f"{output.name} holds {row.get('dtype', 'float16')} rows, not {dtype}"
+            raise ValueError(msg)
     return {(row["language"], row["id"]) for row in rows}
 
 
@@ -415,6 +422,7 @@ def finished(output: Path) -> set[tuple[str, int]]:
 class RunOptions:
     keep_raw: bool = False
     bare_sql: bool = False
+    dtype: str = "float16"
 
 
 def run(
@@ -425,7 +433,7 @@ def run(
     options: RunOptions = RunOptions(),
 ) -> None:
     """Generate and score in batches, appending each batch to the output file."""
-    done = finished(output)
+    done = finished(output, options.dtype)
     pending = [q for q in questions if (q.language, q.id) not in done]
     start = 0
     while start < len(pending):
@@ -454,6 +462,7 @@ def run(
                 ),
                 "seconds": per_question,
                 "batch_size": batch_size,
+                "dtype": options.dtype,
             }
             if options.keep_raw:
                 row["raw"] = text
@@ -592,7 +601,7 @@ def main(argv: list[str] | None = None) -> None:
         generator,
         output,
         args.batch_size,
-        RunOptions(keep_raw=args.keep_raw, bare_sql=args.bare_sql),
+        RunOptions(keep_raw=args.keep_raw, bare_sql=args.bare_sql, dtype=args.dtype),
     )
 
 

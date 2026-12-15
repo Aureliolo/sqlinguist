@@ -179,12 +179,35 @@ def test_a_run_writes_one_line_per_question_with_the_fields_needed(
         "correct",
         "seconds",
         "batch_size",
+        "dtype",
     }
     assert {(r["language"], r["id"]): r["correct"] for r in rows} == {
         (language, i): i == 0 for language in ("en", "de") for i in range(3)
     }
     assert all(r["seconds"] >= 0 for r in rows)
     assert b"\r" not in out.read_bytes()
+
+
+def test_a_run_refuses_to_continue_a_file_of_another_precision(
+    tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "predictions.jsonl"
+
+    def generate(prompts: list[str]) -> list[str]:
+        return ["SELECT 1"] * len(prompts)
+
+    run(questions(db), generate, out, batch_size=4)
+    rows = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+    assert {r["dtype"] for r in rows} == {"float16"}
+    before = out.read_bytes()
+    with pytest.raises(ValueError, match="holds float16 rows, not bfloat16"):
+        run(questions(db), generate, out, 4, RunOptions(dtype="bfloat16"))
+    assert out.read_bytes() == before
+    legacy = [{k: v for k, v in r.items() if k != "dtype"} for r in rows]
+    _ = out.write_text("".join(json.dumps(r) + "\n" for r in legacy), encoding="utf-8")
+    run(questions(db), generate, out, 4)
+    with pytest.raises(ValueError, match="holds float16 rows"):
+        run(questions(db), generate, out, 4, RunOptions(dtype="bfloat16"))
 
 
 def test_the_raw_output_is_written_only_when_asked(tmp_path: Path, db: Path) -> None:
