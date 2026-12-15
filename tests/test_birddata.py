@@ -45,6 +45,14 @@ def test_the_hardest_rows_win_and_one_database_is_capped() -> None:
     assert [r.index for r in select_hard(rows, 4, 2, 0)] == [r.index for r in picked]
 
 
+def test_a_harder_then_longer_row_beats_the_rest_and_the_order_is_shuffled() -> None:
+    rows = [_row(i, f"d{i}", HARD + " " * i) for i in range(4)]
+    rows += [_row(i, f"d{i}", EASY + " " * i) for i in range(4, 8)]
+    picks = [[r.index for r in select_hard(rows, 2, 2, seed)] for seed in range(20)]
+    assert all(sorted(p) == [2, 3] for p in picks)
+    assert len({tuple(p) for p in picks}) == 2
+
+
 def _bird(tmp_path: Path) -> tuple[Path, Path, Path]:
     databases = tmp_path / "dbs"
     for db_id in ("train_db", "dev_db"):
