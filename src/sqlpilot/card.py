@@ -954,6 +954,13 @@ BIRD_NOTE = (
 def _bird(options: CardOptions) -> list[str]:
     if not options.bird:
         return []
+    bird_only = [
+        [p for p in predictions if p["language"] == BIRD]
+        for _, predictions in options.bird
+    ]
+    if len({frozenset(p["id"] for p in rows) for rows in bird_only}) > 1:
+        msg = "BIRD files answered different questions"
+        raise ValueError(msg)
     lines = [
         [
             label,

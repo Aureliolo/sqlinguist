@@ -105,14 +105,11 @@ def bird_match(
 ) -> bool:
     """BIRD's rule: both queries run and return the same set of rows.
 
-    Neither row order, column order nor duplicate rows count. A gold query that fails
-    raises ValueError.
+    Neither row order nor duplicate rows count. A gold query that fails or times out
+    scores the question as wrong, as BIRD's own evaluator does.
     """
     gold_rows = run_query(db_path, gold, timeout)
-    if gold_rows is None:
-        msg = f"gold query failed: {gold}"
-        raise ValueError(msg)
-    if not predicted.strip():
+    if gold_rows is None or not predicted.strip():
         return False
     predicted_rows = run_query(db_path, predicted, timeout)
     return predicted_rows is not None and set(predicted_rows) == set(gold_rows)

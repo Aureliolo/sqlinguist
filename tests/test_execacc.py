@@ -115,5 +115,12 @@ def test_bird_counts_a_result_as_a_set_of_rows(db: Path) -> None:
     assert not bird_match(db, "SELECT age FROM singer WHERE age > 20", gold)
     assert not bird_match(db, "SELECT nope FROM singer", gold)
     assert not bird_match(db, " ", gold)
-    with pytest.raises(ValueError, match="gold query failed"):
-        _ = bird_match(db, gold, "SELECT nope FROM singer")
+
+
+def test_bird_scores_a_gold_query_that_fails_or_times_out_as_wrong(db: Path) -> None:
+    assert not bird_match(db, "SELECT 1", "SELECT nope FROM singer")
+    slow = (
+        "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c)"
+        " SELECT count(*) FROM c"
+    )
+    assert not bird_match(db, slow, slow, timeout=0.2)

@@ -1046,6 +1046,19 @@ def test_every_ablation_needs_a_note_and_every_note_an_ablation(
     assert "Fewer rows." in card
 
 
+def test_bird_files_with_different_question_ids_are_refused() -> None:
+    base, tuned = _pair({"en": (4, 2)})
+    options = replace(
+        _options(),
+        bird=(
+            ("Full", _answers({"bird": range(40)}, 4)),
+            ("Partial", _answers({"bird": range(10)}, 1)),
+        ),
+    )
+    with pytest.raises(ValueError, match="BIRD files answered different questions"):
+        _ = build_card(base, tuned, ["easy"] * 100, {}, options)
+
+
 def test_bird_rows_get_their_own_section_and_stay_out_of_the_spider_numbers() -> None:
     base, tuned = _pair({"en": (4, 2)})
     bird = _answers({"bird": range(40)}, 4)
