@@ -32,7 +32,8 @@ LANGUAGES = ("de", "fr", "es", "ja", "zh", "vi", "it", "pt", "hi")
 STRING = re.compile(r"'([^']*)'|\"([^\"]*)\"")
 NUMBER = re.compile(r"(?<![A-Za-z0-9_.])[0-9]+(?:\.[0-9]+)?(?![A-Za-z0-9_])")
 PLACEHOLDER = re.compile(r"\[V\d+\]")
-EVIDENCE_QUOTED = re.compile(r"(?<!\w)'([^']+)'(?!\w)")AUDIT_SIZE = 100
+EVIDENCE_QUOTED = re.compile(r"(?<!\w)'([^']+)'(?!\w)")
+AUDIT_SIZE = 100
 AUDIT_SEED = 0
 CODE_LIKE = re.compile(r"_|\d|.[A-Z]")
 LATIN_WORD = re.compile(r"[A-Za-z]+")
