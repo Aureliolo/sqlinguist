@@ -144,13 +144,13 @@ def test_the_card_names_languages_and_counts_them_from_the_data(tmp_path: Path) 
     for line in (
         "pretty_name:",
         "- text-to-sql",
-        "- adaption",
-        "- autoscientist",
         "multilinguality:",
         "source_datasets:",
     ):
         assert line in card
     assert "checked by execution" not in card
+    assert "- adaption" not in card
+    assert "- autoscientist" not in card
 
 
 def test_a_dev_database_in_the_train_rows_stops_the_release(tmp_path: Path) -> None:

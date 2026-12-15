@@ -230,8 +230,6 @@ def _card(out: Path, dev_languages: list[str]) -> str:
         "- text-to-sql",
         "- sql",
         "- multilingual",
-        "- adaption",
-        "- autoscientist",
         "multilinguality:",
         "- multilingual",
         "source_datasets:",

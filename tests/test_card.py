@@ -111,7 +111,8 @@ def test_front_matter_for_a_full_model_and_for_an_adapter(tmp_path: Path) -> Non
     assert "library_name: transformers" in head
     assert "lora" not in head
     assert "pipeline_tag: text-generation" in head
-    assert "- adaption\n- autoscientist\n" in head
+    assert "- adaption" not in head
+    assert "- autoscientist" not in head
     assert '- "en"\n- "de"\n- "it"\n' in head
     assert "value: 50.0" in head
     adapter = _run(tmp_path, {}, ("train_db",), "--adapter").split("---")[1]
