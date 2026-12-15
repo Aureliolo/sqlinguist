@@ -8,19 +8,21 @@ Execution accuracy on Spider dev, 1,034 questions per language. Change is in poi
 
 | Language | Qwen3.5-4B | SQLinguist-4B | Change |
 | --- | --- | --- | --- |
-| All human-checked languages | 69.6% | 73.0% | +3.3 |
-| English (en) | 76.2% | 78.0% | +1.8 |
-| German (de) | 74.5% | 77.1% | +2.6 |
-| French (fr) | 73.2% | 74.4% | +1.2 |
-| Japanese (ja) | 63.5% | 67.6% | +4.1 |
-| Chinese (zh) | 68.7% | 73.2% | +4.5 |
-| Spanish (es) | 71.3% | 74.2% | +2.9 |
-| Vietnamese (vi) | 63.2% | 67.7% | +4.5 |
-| Portuguese (pt) | 66.6% | 71.5% | +4.8 |
-| Italian (it), machine-translated test set | 72.1% | 76.0% | +3.9 |
-| Hindi (hi), machine-translated test set | 70.0% | 73.8% | +3.8 |
+| All human-checked languages | 69.6% | 76.8% | +7.1 |
+| English (en) | 76.2% | 81.4% | +5.2 |
+| German (de) | 74.5% | 80.4% | +5.9 |
+| French (fr) | 73.2% | 78.6% | +5.4 |
+| Japanese (ja) | 63.5% | 71.8% | +8.2 |
+| Chinese (zh) | 68.7% | 75.8% | +7.2 |
+| Spanish (es) | 71.3% | 79.9% | +8.6 |
+| Vietnamese (vi) | 63.2% | 69.9% | +6.8 |
+| Portuguese (pt) | 66.6% | 76.4% | +9.8 |
+| Italian (it), machine-translated test set | 72.1% | 78.3% | +6.2 |
+| Hindi (hi), machine-translated test set | 70.0% | 77.2% | +7.2 |
 
-Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The Change column is computed from the question counts, so it can differ by 0.1 from the difference of the rounded percentages. The changes in English and French are within noise, since their 95% intervals include zero. Every other row has an interval above zero, not adjusted for testing ten languages. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
+Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The Change column is computed from the question counts, so it can differ by 0.1 from the difference of the rounded percentages. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
+
+On the same full dev sets, SQLinguist-4B beats an English-only run with the same LoRA settings by 2.7 points pooled over the human-checked languages (95% interval +1.7 to +3.8). The largest gains are in vi, pt and es. It beats the first ten-language run (rank 64, alpha 128, learning rate 1e-5, 2 epochs) by 3.8 points (interval +2.8 to +4.9). The model card has the full tables.
 
 ## Models and data
 
@@ -63,7 +65,7 @@ uv run sqlpilot-data release --rows picked.jsonl --joined joined.jsonl --dev-en 
 
 ### Train
 
-Training runs on Adaption's AutoScientist, outside this repo. Upload `train-raw.jsonl` in raw mode, mapping `prompt` to prompt and `completion` to completion. The model is a LoRA adapter on Qwen3.5-4B with rank 64, alpha 128, 2 epochs and learning rate 1e-5. Because the training prompt holds the system text in the user turn, evaluate it with `--single-turn`.
+Training runs on Adaption's AutoScientist, outside this repo. Upload `train-raw.jsonl` in raw mode, mapping `prompt` to prompt and `completion` to completion. The model is a LoRA adapter on Qwen3.5-4B with rank 32, alpha 64, 1 epoch and learning rate 1e-4. Because the training prompt holds the system text in the user turn, evaluate it with `--single-turn`.
 
 ### Evaluate on Kaggle
 
