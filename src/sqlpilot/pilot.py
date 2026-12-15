@@ -6,8 +6,9 @@ identical to the benchmark's 1,034 validation questions, with the same gold SQL 
 db_id. It differs in the extraction, which keeps the first statement, and in batched
 FP16 decoding.
 
-Usage: python pilot.py [--batch-size N] [--output DIR] [--model DIR | --hub-model ID]
-       [--languages en,de] [--extra LANG=FILE] [--bird DIR] [--resume FILE]
+Usage: python pilot.py [--batch-size N] [--dtype float16|bfloat16] [--output DIR]
+       [--model DIR | --hub-model ID] [--languages en,de] [--extra LANG=FILE]
+       [--bird DIR] [--resume FILE]
        [--single-turn] [--limit N] [--keep-raw] [--bare-sql]
 --bird DIR scores BIRD dev from DIR: label bird, evidence as the hint, BIRD's
 row-set rule.
@@ -257,6 +258,7 @@ class Generator:
         *,
         single_turn: bool = False,
         hub_model: str | None = None,
+        dtype: str = "float16",
     ) -> None:
         super().__init__()
         self._single_turn = single_turn
@@ -270,6 +272,7 @@ class Generator:
         )
         # Imported here so the local gate never needs torch or transformers.
         self._torch = importlib.import_module("torch")
+        precision = getattr(self._torch, dtype)
         transformers = importlib.import_module("transformers")
         self._tokenizer = transformers.AutoTokenizer.from_pretrained(
             model_id, padding_side="left"
@@ -277,11 +280,11 @@ class Generator:
         if hub_model is not None:
             # Spreads a 7B model over both T4s.
             model = transformers.AutoModelForCausalLM.from_pretrained(
-                model_id, dtype=self._torch.float16, device_map="auto"
+                model_id, dtype=precision, device_map="auto"
             )
         else:
             model = transformers.AutoModelForImageTextToText.from_pretrained(
-                model_id, dtype=self._torch.float16
+                model_id, dtype=precision
             )
         if adapter:
             peft = importlib.import_module("peft")
@@ -539,6 +542,12 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="accept an answer with no fenced block as the SQL",
     )
+    _ = parser.add_argument(
+        "--dtype",
+        choices=("float16", "bfloat16"),
+        default="float16",
+        help="weight precision; float16 is what the Kaggle T4 runs",
+    )
     _ = parser.add_argument("--resume", type=Path, help="partial predictions file")
     _ = parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
     _ = parser.add_argument(
@@ -573,7 +582,10 @@ def main(argv: list[str] | None = None) -> None:
         if not output.exists():
             _ = shutil.copyfile(args.resume, output)
     generator = Generator(
-        args.model, single_turn=args.single_turn, hub_model=args.hub_model
+        args.model,
+        single_turn=args.single_turn,
+        hub_model=args.hub_model,
+        dtype=args.dtype,
     )
     run(
         questions,

@@ -734,7 +734,7 @@ def test_a_hub_model_loads_as_a_causal_lm_across_devices(
         return object()
 
     modules = {
-        "torch": types.SimpleNamespace(float16="float16"),
+        "torch": types.SimpleNamespace(float16="float16", bfloat16="bfloat16"),
         "transformers": types.SimpleNamespace(
             AutoTokenizer=types.SimpleNamespace(from_pretrained=load_tokenizer),
             AutoModelForCausalLM=types.SimpleNamespace(from_pretrained=load_causal),
@@ -743,6 +743,9 @@ def test_a_hub_model_loads_as_a_causal_lm_across_devices(
     monkeypatch.setattr("sqlpilot.pilot.importlib.import_module", modules.__getitem__)
     _ = Generator(hub_model="org/some-7B")
     assert seen == [("org/some-7B", {"dtype": "float16", "device_map": "auto"})]
+    seen.clear()
+    _ = Generator(hub_model="org/some-7B", dtype="bfloat16")
+    assert seen[0][1]["dtype"] == "bfloat16"
 
 
 def test_a_hub_model_names_the_predictions_file_and_excludes_model(
@@ -755,8 +758,9 @@ def test_a_hub_model_names_the_predictions_file_and_excludes_model(
     hubs: list[str | None] = []
 
     def fake_generator(
-        _model: Path | None, *, single_turn: bool, hub_model: str | None
+        _model: Path | None, *, single_turn: bool, hub_model: str | None, dtype: str
     ) -> Callable[[list[str]], list[str]]:
+        assert dtype == "float16"
         assert not single_turn
         hubs.append(hub_model)
         return lambda prompts: ["SELECT 1"] * len(prompts)
@@ -898,8 +902,9 @@ def test_the_output_file_names_the_model_and_resumes_from_a_partial_file(
     (tmp_path / "other").mkdir()
 
     def fake_generator(
-        model: Path | None, *, single_turn: bool, hub_model: str | None
+        model: Path | None, *, single_turn: bool, hub_model: str | None, dtype: str
     ) -> Callable[[list[str]], list[str]]:
+        assert dtype == "float16"
         assert hub_model is None
         started.append(model)
         turns.append(single_turn)
@@ -955,8 +960,9 @@ def test_main_applies_limit_and_refuses_below_one(
     _ = target.write_bytes(db.read_bytes())
 
     def fake_generator(
-        model: Path | None, *, single_turn: bool, hub_model: str | None
+        model: Path | None, *, single_turn: bool, hub_model: str | None, dtype: str
     ) -> Callable[[list[str]], list[str]]:
+        assert dtype == "float16"
         assert (model, single_turn, hub_model) == (None, False, None)
         return lambda prompts: ["SELECT 1"] * len(prompts)
 
@@ -1027,8 +1033,9 @@ def test_a_bird_run_hints_with_evidence_and_scores_by_row_set(
         ] * len(prompts)
 
     def fake_generator(
-        model: Path | None, *, single_turn: bool, hub_model: str | None
+        model: Path | None, *, single_turn: bool, hub_model: str | None, dtype: str
     ) -> Callable[[list[str]], list[str]]:
+        assert dtype == "float16"
         assert (model, single_turn, hub_model) == (None, False, None)
         return generate
 
@@ -1049,8 +1056,9 @@ def test_a_bird_run_with_bare_sql_takes_a_bare_answer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
 ) -> None:
     def fake_generator(
-        model: Path | None, *, single_turn: bool, hub_model: str | None
+        model: Path | None, *, single_turn: bool, hub_model: str | None, dtype: str
     ) -> Callable[[list[str]], list[str]]:
+        assert dtype == "float16"
         assert (model, single_turn, hub_model) == (None, False, None)
         return lambda prompts: ["SELECT name FROM singer"] * len(prompts)
 

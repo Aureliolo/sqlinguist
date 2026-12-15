@@ -120,6 +120,22 @@ uv run pilot-kaggle push --user YOUR_KAGGLE_USER --dataset YOUR_KAGGLE_USER/bird
 
 Pull each run, then add `--bird LABEL=PATH` (repeatable) to `sqlpilot-card`. It adds a "BIRD dev (English)" section with accuracy, correct count, 95% interval and seconds per question for each model. BIRD rows never enter the Spider numbers.
 
+### Scoring on a local GPU
+
+The same `pilot.py` runs on a local NVIDIA GPU with at least 14 GB free. The `gpu` dependency group adds CUDA torch (Windows wheels come from the PyTorch index), the pinned transformers and peft, and accelerate. The normal gate never installs it.
+
+```
+uv sync --group gpu
+export HF_HOME=CACHE_DIR USE_HUB_KERNELS=0
+uv run --group gpu python src/sqlpilot/pilot.py --data DATA --languages en --extra en=DATA/multispider/dev_en.json --single-turn --limit 20 --batch-size 20 --output out-local
+uv run --group gpu python src/sqlpilot/pilot.py --bird BIRD_DEV --single-turn --limit 20 --batch-size 5 --output out-local
+```
+
+- `DATA` holds `spider/database` and `multispider/with_english_value`, as on Kaggle. A language file can be passed with `--extra` instead of downloaded.
+- `HF_HOME` is where model weights are cached. `USE_HUB_KERNELS=0` stops transformers fetching hub kernels that need triton, which Windows lacks.
+- `--dtype float16` is the default and gives the Kaggle predictions. `--dtype bfloat16` is for GPUs where that is wanted, and changes a few predictions.
+- Qwen3.5 falls back to plain PyTorch for its linear attention when flash-linear-attention and causal-conv1d are missing. It is correct and slower.
+
 ### Summarise, chart and publish
 
 ```
