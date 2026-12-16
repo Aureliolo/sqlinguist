@@ -1131,3 +1131,145 @@ def test_a_bird_run_with_bare_sql_takes_a_bare_answer(
     assert [(r["prediction"], r["correct"]) for r in rows] == [
         ("SELECT name FROM singer", True)
     ] * 2
+
+
+def fake_voting_generator(
+    monkeypatch: pytest.MonkeyPatch, seen: dict[str, object]
+) -> None:
+    good = "```sql\nSELECT name FROM singer\n```"
+    bad = "```sql\nSELECT name FROM nowhere\n```"
+
+    class Voting:
+        def __call__(self, _prompts: list[str]) -> list[str]:
+            raise AssertionError
+
+        @staticmethod
+        def sample(
+            prompts: list[str], *, samples: int, temperature: float, top_p: float
+        ) -> list[list[str]]:
+            seen.update(samples=samples, temperature=temperature, top_p=top_p)
+            return [[bad, good, good][:samples]] * len(prompts)
+
+    def make(*_args: object, **_kwargs: object) -> Voting:
+        return Voting()
+
+    monkeypatch.setattr("sqlpilot.pilot.Generator", make)
+
+
+def test_a_vote_run_keeps_the_majority_and_writes_every_candidate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    seen: dict[str, object] = {}
+    fake_voting_generator(monkeypatch, seen)
+    out = tmp_path / "out"
+    bird = str(write_bird(tmp_path, db))
+    main(["--bird", bird, "--vote", "3", "--top-p", "0.9", "--output", str(out)])
+    assert seen == {"samples": 3, "temperature": 0.8, "top_p": 0.9}
+    rows = [
+        json.loads(line)
+        for line in (out / "predictions-base.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert [(r["prediction"], r["correct"]) for r in rows] == [
+        ("SELECT name FROM singer", True)
+    ] * 2
+    audit = [
+        json.loads(line)
+        for line in (out / "candidates-base.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert [(a["id"], a["chosen"], len(a["candidates"])) for a in audit] == [
+        (0, 1, 3),
+        (1, 1, 3),
+    ]
+    assert audit[0]["candidates"][0] == "SELECT name FROM nowhere"
+
+
+def test_a_vote_run_refuses_a_greedy_predictions_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    greedy = {"id": 0, "language": "bird", "dtype": "float16"}
+    _ = (out / "predictions-base.jsonl").write_text(
+        json.dumps(greedy) + "\n", encoding="utf-8"
+    )
+    fake_voting_generator(monkeypatch, {})
+    bird = str(write_bird(tmp_path, db))
+    with pytest.raises(ValueError, match="vote"):
+        main(["--bird", bird, "--vote", "3", "--output", str(out)])
+
+
+def test_a_greedy_run_refuses_a_vote_predictions_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "out"
+    fake_voting_generator(monkeypatch, {})
+    bird = str(write_bird(tmp_path, db))
+    main(["--bird", bird, "--vote", "3", "--output", str(out)])
+    rows = (out / "predictions-base.jsonl").read_text("utf-8").splitlines()
+    assert json.loads(rows[0])["vote"] == "3@0.8/0.95"
+    with pytest.raises(ValueError, match="vote"):
+        main(["--bird", bird, "--output", str(out)])
+
+
+def test_a_greedy_run_writes_no_candidates_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    def greedy(prompts: list[str]) -> list[str]:
+        return ["SELECT name FROM singer"] * len(prompts)
+
+    def make(*_args: object, **_kwargs: object) -> Callable[[list[str]], list[str]]:
+        return greedy
+
+    monkeypatch.setattr("sqlpilot.pilot.Generator", make)
+    out = tmp_path / "out"
+    main(["--bird", str(write_bird(tmp_path, db)), "--bare-sql", "--output", str(out)])
+    assert not (out / "candidates-base.jsonl").exists()
+
+
+def test_a_vote_needs_bird_and_a_temperature_above_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    fake_voting_generator(monkeypatch, {})
+    bird = str(write_bird(tmp_path, db))
+    out = str(tmp_path / "out")
+    for argv in (
+        ["--vote", "3", "--output", out],
+        ["--bird", bird, "--vote", "0", "--output", out],
+        ["--bird", bird, "--vote", "2", "--temperature", "0", "--output", out],
+    ):
+        with pytest.raises(SystemExit):
+            main(argv)
+    main(["--bird", bird, "--vote", "1", "--temperature", "0", "--output", out])
+
+
+def test_sampling_asks_for_n_sequences_and_groups_them_per_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[dict[str, object]] = []
+    seeds: list[int] = []
+
+    def fake_generate(
+        _self: Generator, prompts: list[str], **options: object
+    ) -> list[str]:
+        seen.append(options)
+        return [f"{p}{k}" for p in prompts for k in range(2)]
+
+    monkeypatch.setattr(Generator, "_generate", fake_generate)
+    generator = Generator.__new__(Generator)
+    monkeypatch.setattr(generator, "_seeded", False, raising=False)
+    monkeypatch.setattr(
+        generator,
+        "_torch",
+        types.SimpleNamespace(manual_seed=seeds.append),
+        raising=False,
+    )
+    got = generator.sample(["a", "b"], samples=2, temperature=0.7, top_p=0.9)
+    assert got == [["a0", "a1"], ["b0", "b1"]]
+    assert seen[0]["do_sample"] is True
+    assert seen[0]["num_return_sequences"] == 2
+    assert seen[0]["temperature"] == pytest.approx(0.7)
+    assert seen[0]["top_p"] == pytest.approx(0.9)
+    _ = generator.sample(["a"], samples=2, temperature=0, top_p=0.9)
+    assert seen[1]["do_sample"] is False
+    assert "temperature" not in seen[1]
+    assert len(seeds) == 1

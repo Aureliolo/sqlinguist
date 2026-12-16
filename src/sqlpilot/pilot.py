@@ -10,10 +10,13 @@ Usage: python pilot.py [--batch-size N] [--dtype float16|bfloat16] [--output DIR
        [--model DIR | --hub-model ID] [--languages en,de] [--extra LANG=FILE]
        [--bird DIR] [--resume FILE] [--prompt-version v1|v2]
        [--single-turn] [--limit N] [--keep-raw] [--bare-sql]
+       [--vote N [--temperature T] [--top-p P]]
 --bird DIR scores BIRD dev from DIR: label bird, evidence as the hint, BIRD's
 row-set rule.
 --keep-raw adds the raw decoded output to every row as "raw".
 --bare-sql takes an answer with no fenced block as the SQL itself.
+--vote N (BIRD only) samples N candidates per question, keeps one from the largest
+group with the same result rows and writes all N to DIR/candidates-NAME.jsonl.
 --limit scores the same N seeded-random question indices in every language and run.
 It scores one model: the base model, a PEFT LoRA adapter directory or a full model
 directory, or a Hub causal LM by id (--hub-model). It appends to
@@ -40,7 +43,7 @@ from typing import TYPE_CHECKING, Any, cast
 import sqlparse
 from sqlparse.exceptions import SQLParseError
 
-from sqlpilot.execacc import bird_match, execution_match, open_readonly
+from sqlpilot.execacc import bird_match, choose, execution_match, open_readonly
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -50,6 +53,7 @@ FENCE_TAGS = "sql|sqlite|sqlite3|mysql|postgresql|postgres|pgsql|plsql|tsql"
 LANGUAGES = ("en", "de", "fr", "ja", "zh", "es", "vi", "pt")
 MODEL_ID = "Qwen/Qwen3.5-4B"
 SAMPLE_SEED = 0
+SAMPLING_SEED = 1234
 BIRD = "bird"
 DOWNLOAD_TIMEOUT_SECONDS = 60
 DATASET_URL = (
@@ -340,6 +344,7 @@ class Generator:
     ) -> None:
         super().__init__()
         self._single_turn = single_turn
+        self._seeded = False
         self._version = prompt_version
         adapter = (
             model_dir
@@ -408,6 +413,26 @@ class Generator:
             raise ValueError(msg)
 
     def __call__(self, prompts: list[str]) -> list[str]:
+        return self._generate(prompts, do_sample=False, repetition_penalty=1.0)
+
+    def sample(
+        self, prompts: list[str], *, samples: int, temperature: float, top_p: float
+    ) -> list[list[str]]:
+        """Decode samples candidates per prompt, from a seed fixed once per process."""
+        if not self._seeded:
+            self._torch.manual_seed(SAMPLING_SEED)
+            self._seeded = True
+        options: dict[str, Any] = {
+            "do_sample": temperature > 0,
+            "repetition_penalty": 1.0,
+            "num_return_sequences": samples,
+        }
+        if temperature > 0:
+            options |= {"temperature": temperature, "top_p": top_p}
+        flat = self._generate(prompts, **options)
+        return [flat[i * samples : (i + 1) * samples] for i in range(len(prompts))]
+
+    def _generate(self, prompts: list[str], **options: Any) -> list[str]:  # ruff: ignore[any-type] - passed on to generate
         texts = [
             self._tokenizer.apply_chat_template(
                 chat_messages(
@@ -425,8 +450,7 @@ class Generator:
                 generated = self._model.generate(
                     **batch,
                     max_new_tokens=self._max_new_tokens,
-                    do_sample=False,
-                    repetition_penalty=1.0,
+                    **options,
                 )
         except self._torch.cuda.OutOfMemoryError as error:
             raise GenerationOutOfMemoryError from error
@@ -457,9 +481,9 @@ def chat_messages(
     ]
 
 
-def generate_split(
-    generate: Callable[[list[str]], list[str]], prompts: list[str]
-) -> tuple[list[str | None], int]:
+def generate_split[T](
+    generate: Callable[[list[str]], list[T]], prompts: list[str]
+) -> tuple[list[T | None], int]:
     """Halve the batch on out-of-memory and say the smallest size that worked.
 
     None marks a lone prompt that still fails. It reports no size, so one bad
@@ -479,10 +503,13 @@ def generate_split(
     return merged, min(first_size, second_size)
 
 
-def finished(output: Path, dtype: str = "float16") -> set[tuple[str, int]]:
+def finished(
+    output: Path, dtype: str = "float16", vote: str = ""
+) -> set[tuple[str, int]]:
     """Read the keys already written, dropping a last line cut off by a killed run.
 
     Rows without a dtype come from the float16 Kaggle run. Another precision is refused.
+    Rows without a vote come from a greedy run. Another vote setting is refused too.
     """
     if not output.exists():
         return set()
@@ -499,6 +526,10 @@ def finished(output: Path, dtype: str = "float16") -> set[tuple[str, int]]:
         if row.get("dtype", "float16") != dtype:
             msg = f"{output.name} holds {row.get('dtype', 'float16')} rows, not {dtype}"
             raise ValueError(msg)
+        if row.get("vote", "") != vote:
+            have = row.get("vote", "") or "none"
+            msg = f"{output.name} holds vote {have} rows, not {vote or 'none'}"
+            raise ValueError(msg)
     return {(row["language"], row["id"]) for row in rows}
 
 
@@ -508,6 +539,45 @@ class RunOptions:
     bare_sql: bool = False
     dtype: str = "float16"
     prompt_version: str = DEFAULT_PROMPT_VERSION
+    sampler: Callable[[list[str]], list[list[str]]] | None = None
+    vote: str = ""
+
+
+def _lines(
+    q: Question, texts: list[str] | None, options: RunOptions, seconds: float, size: int
+) -> tuple[str, str]:
+    """Score one question and return its predictions line and its candidates line."""
+    found = [extract_sql(x, bare=options.bare_sql) for x in texts or []]
+    chosen = choose(q.db_path, found) if q.language == BIRD else 0
+    prediction = found[chosen] if found else ""
+    row: dict[str, str | int | float | bool | None] = {
+        "id": q.id,
+        "language": q.language,
+        "prediction": prediction,
+        "gold": q.gold,
+        "correct": (bird_match if q.language == BIRD else execution_match)(
+            q.db_path, prediction, q.gold
+        ),
+        "seconds": seconds,
+        "batch_size": size,
+        "dtype": options.dtype,
+    }
+    if options.vote:
+        row["vote"] = options.vote
+    if options.keep_raw and options.sampler is None:
+        row["raw"] = None if texts is None else texts[0]
+    if texts is None:
+        row["error"] = "oom"
+    candidates = {
+        "id": q.id,
+        "language": q.language,
+        "chosen": chosen,
+        "candidates": found,
+    }
+    return (
+        json.dumps(row, ensure_ascii=False) + "\n",
+        json.dumps(candidates, ensure_ascii=False) + "\n",
+    )
 
 
 def run(
@@ -517,8 +587,13 @@ def run(
     batch_size: int,
     options: RunOptions = RunOptions(),
 ) -> None:
-    """Generate and score in batches, appending each batch to the output file."""
-    done = finished(output, options.dtype)
+    """Generate and score in batches, appending each batch to the output file.
+
+    A sampler returns several candidates per prompt. The vote keeps one as the
+    prediction and the whole set goes to the candidates file beside the output.
+    """
+    audit = output.with_name(output.name.replace("predictions-", "candidates-", 1))
+    done = finished(output, options.dtype, options.vote)
     pending = [q for q in questions if (q.language, q.id) not in done]
     schemas: dict[Path, str] = {}
     start = 0
@@ -532,34 +607,23 @@ def run(
             build_prompt(schemas[q.db_path], q.question, q.evidence) for q in batch
         ]
         began = time.perf_counter()
-        outputs, worked = generate_split(generate, prompts)
+        if options.sampler is None:
+            singles, worked = generate_split(generate, prompts)
+            outputs = [None if text is None else [text] for text in singles]
+        else:
+            outputs, worked = generate_split(options.sampler, prompts)
         if worked < len(batch):
             batch_size = min(batch_size, worked)
         per_question = (time.perf_counter() - began) / len(batch)
-        lines: list[str] = []
-        for q, text in zip(batch, outputs, strict=True):
-            prediction = (
-                "" if text is None else extract_sql(text, bare=options.bare_sql)
-            )
-            row: dict[str, str | int | float | bool | None] = {
-                "id": q.id,
-                "language": q.language,
-                "prediction": prediction,
-                "gold": q.gold,
-                "correct": (bird_match if q.language == BIRD else execution_match)(
-                    q.db_path, prediction, q.gold
-                ),
-                "seconds": per_question,
-                "batch_size": batch_size,
-                "dtype": options.dtype,
-            }
-            if options.keep_raw:
-                row["raw"] = text
-            if text is None:
-                row["error"] = "oom"
-            lines.append(json.dumps(row, ensure_ascii=False) + "\n")
+        pairs = [
+            _lines(q, texts, options, per_question, batch_size)
+            for q, texts in zip(batch, outputs, strict=True)
+        ]
+        if options.sampler is not None:
+            with audit.open("a", encoding="utf-8", newline="\n") as file:
+                file.writelines(pair[1] for pair in pairs)
         with output.open("a", encoding="utf-8", newline="\n") as file:
-            file.writelines(lines)
+            file.writelines(pair[0] for pair in pairs)
 
 
 def check_paths(
@@ -651,6 +715,13 @@ def main(argv: list[str] | None = None) -> None:
         choices=sorted(SYSTEM_PROMPTS),
         default=DEFAULT_PROMPT_VERSION,
     )
+    _ = parser.add_argument(
+        "--vote",
+        type=int,
+        help="BIRD only: sample N candidates per question and keep the majority result",
+    )
+    _ = parser.add_argument("--temperature", type=float, default=0.8)
+    _ = parser.add_argument("--top-p", type=float, default=0.95)
     _ = parser.add_argument("--resume", type=Path, help="partial predictions file")
     _ = parser.add_argument("--output", type=Path, default=Path("/kaggle/working"))
     _ = parser.add_argument(
@@ -662,6 +733,10 @@ def main(argv: list[str] | None = None) -> None:
     languages = (*args.languages, *(x for x in local if x not in args.languages))
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
+    if args.vote is not None and (args.vote < 1 or not args.bird):
+        parser.error("--vote needs a count of at least 1 and --bird")
+    if args.vote is not None and args.vote > 1 and args.temperature <= 0:
+        parser.error("--vote above 1 needs a --temperature above 0")
     questions = (
         load_bird(args.bird)
         if args.bird
@@ -701,6 +776,17 @@ def main(argv: list[str] | None = None) -> None:
             bare_sql=args.bare_sql,
             dtype=args.dtype,
             prompt_version=args.prompt_version,
+            vote=""
+            if args.vote is None
+            else f"{args.vote}@{args.temperature}/{args.top_p}",
+            sampler=None
+            if args.vote is None
+            else partial(
+                generator.sample,
+                samples=args.vote,
+                temperature=args.temperature,
+                top_p=args.top_p,
+            ),
         ),
     )
 

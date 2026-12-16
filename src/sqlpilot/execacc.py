@@ -1,6 +1,7 @@
 """Execution accuracy on one Spider SQLite database, as test-suite-sql-eval compares.
 
 Usage: execution_match(db_path, predicted_sql, gold_sql), or bird_match for BIRD.
+choose(db_path, candidates) picks one of several candidates by majority vote.
 """
 
 import re
@@ -148,3 +149,24 @@ def execution_match(
     return _same_result(
         gold_rows, predicted_rows, order_matters="order by" in gold_sql.lower()
     )
+
+
+def choose(
+    db_path: Path, candidates: list[str], timeout: float = TIMEOUT_SECONDS
+) -> int:
+    """Pick the first member of the largest group of candidates with one row set.
+
+    Rows compare as BIRD's scorer compares them: as a set. A candidate that is empty,
+    errors or times out joins no group. Ties go to the group seen first, and when every
+    candidate fails the first one is kept.
+    """
+    if len(candidates) < 2:  # ruff: ignore[magic-value-comparison] - one candidate needs no execution
+        return 0
+    groups: dict[frozenset[tuple[object, ...]], list[int]] = {}
+    for index, sql in enumerate(candidates):
+        rows = run_query(db_path, sql, timeout) if sql.strip() else None
+        if rows is not None:
+            groups.setdefault(frozenset(rows), []).append(index)
+    if not groups:
+        return 0
+    return min(groups.values(), key=lambda members: (-len(members), members[0]))[0]
