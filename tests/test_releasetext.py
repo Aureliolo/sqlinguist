@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -17,8 +18,6 @@ from sqlpilot.releasetext import (
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from sqlpilot.summary import Prediction
 
 
@@ -241,3 +240,8 @@ def test_the_command_writes_both_files(tmp_path: Path) -> None:
     assert "rises from 25.0% to 50.0%" in (tmp_path / "submission.md").read_text(
         "utf-8"
     )
+
+
+def test_readme_limitations_do_not_claim_bird_dev_unused() -> None:
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    assert "BIRD dev was not used for any choice" not in readme

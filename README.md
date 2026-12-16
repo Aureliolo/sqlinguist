@@ -8,7 +8,7 @@ Execution accuracy on Spider dev in 6 languages, 1,034 questions per language. B
 
 Averaged over German, French, Japanese, Chinese and Spanish, the gap to English is -6.6 points for Qwen3.5-4B and -5.4 points for SQLinguist-4B, so it narrowed by 1.2 points. The gap is a difference of two scores and has no interval of its own.
 
-Prompt version v2 and the v2 training data were chosen by their scores on Spider dev, so the Spider dev scores are not a sealed test. BIRD dev was not used for any choice.
+Prompt version v2 and the v2 training data were chosen by their scores on Spider dev, so the Spider dev scores are not a sealed test. Errors on BIRD dev shaped the v2 prompt, so BIRD dev is not a sealed test either.
 
 | Language | Qwen3.5-4B | SQLinguist-4B | Change | Gap to English, base / tuned |
 | --- | --- | --- | --- | --- |
@@ -204,7 +204,7 @@ Where this harness still differs from the benchmark:
 - Italian and Hindi dev questions are machine translated, so those scores are less certain than the human-made sets.
 - Training questions are machine translated, and a few may read oddly despite the checks.
 - Scores cover Spider-style questions over SQLite. Other dialects and larger schemas are untested.
-- Prompt version v2 and the v2 data were chosen by their Spider dev scores, so Spider dev is not a sealed test. BIRD dev was not used for any choice.
+- Prompt version v2 and the v2 data were chosen by their Spider dev scores, so Spider dev is not a sealed test. Errors on BIRD dev shaped the v2 prompt, so BIRD dev is not a sealed test either.
 - A short `--limit` rerun is a spot check. Its intervals are wide.
 
 ## Licence
