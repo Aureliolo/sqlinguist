@@ -56,6 +56,7 @@ def _inputs(*, previous: bool = False, bird: bool = False) -> Inputs:
         ("it",),
         training,
         manifest,
+        2,
     )
 
 
@@ -106,6 +107,14 @@ def test_partial_base_scores_are_refused() -> None:
         _ = results_section(inputs)
     inputs.base[:] = _rows("en", 4)
     with pytest.raises(ValueError, match="same languages"):
+        _ = submission(inputs)
+
+
+def test_a_run_missing_a_named_language_is_refused() -> None:
+    inputs = replace(_inputs(), expected_languages=10)
+    with pytest.raises(ValueError, match="10 languages but the scores hold 2"):
+        _ = results_section(inputs)
+    with pytest.raises(ValueError, match="10 languages"):
         _ = submission(inputs)
 
 
@@ -177,6 +186,7 @@ def test_the_command_writes_both_files(tmp_path: Path) -> None:
     main([
         str(write("base.jsonl", _rows("en", 4))),
         str(write("tuned.jsonl", _rows("en", 2))),
+        "--languages", "1",
         "--training", str(training),
         "--readme", str(readme),
         "--submission", str(tmp_path / "submission.md"),

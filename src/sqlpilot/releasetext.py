@@ -55,6 +55,7 @@ class Inputs:
     machine_made: tuple[str, ...]
     training: dict[str, Any]
     manifest: list[dict[str, Any]]
+    expected_languages: int = 10
 
 
 def _label(language: str, machine_made: tuple[str, ...]) -> str:
@@ -93,6 +94,12 @@ def _is_vote(label: str) -> bool:
 def _check_complete(inputs: Inputs) -> None:
     base = Counter(p["language"] for p in inputs.base if p["language"] != BIRD)
     tuned = Counter(p["language"] for p in inputs.tuned if p["language"] != BIRD)
+    if len(tuned) != inputs.expected_languages:
+        msg = (
+            f"the title and note name {inputs.expected_languages} languages but the"
+            f" scores hold {len(tuned)}: {sorted(tuned)}"
+        )
+        raise ValueError(msg)
     if base != tuned or len(set(tuned.values())) > 1:
         msg = (
             "base and tuned must hold the same languages with the same question"
@@ -385,6 +392,7 @@ def main(argv: list[str] | None = None) -> None:
     _ = parser.add_argument("--previous", type=Path)
     _ = parser.add_argument("--bird", action="append", default=[], metavar="LABEL=PATH")
     _ = parser.add_argument("--machine-made", default="it,hi")
+    _ = parser.add_argument("--languages", type=int, default=10)
     _ = parser.add_argument("--training", type=Path, required=True)
     _ = parser.add_argument("--readme", type=Path, required=True)
     _ = parser.add_argument("--submission", type=Path, required=True)
@@ -405,6 +413,7 @@ def main(argv: list[str] | None = None) -> None:
         tuple(x for x in args.machine_made.split(",") if x),
         training,
         manifest,
+        args.languages,
     )
     readme = args.readme.read_text(encoding="utf-8")
     _ = args.readme.write_text(

@@ -16,8 +16,7 @@ Italian and Hindi questions were translated by machine and not checked by people
 
 Against the first release of SQLinguist-4B, the new model scores 82.5% against 80.9% pooled over the human-checked languages, +1.6 [-0.2, +3.3] points, on the questions both were scored on.
 
-On BIRD dev (1,534 English questions): Qwen3.5-4B 50.4%, SQLinguist-4B v1 47.1%, SQLinguist-4B 60.2% and OmniSQL-7B 51.8%. In our harness, with the same scorer and greedy decoding, SQLinguist-4B scored 60.2% against 51.8% for OmniSQL-7B. The OmniSQL authors report 63.9% for OmniSQL-7B on BIRD dev with their own prompt and pipeline (https://arxiv.org/abs/2503.02240, Table 4), so this is not a general comparison. Published small models that score higher on BIRD dev add reinforcement learning, voting, repair or agent steps, which this model does not.
-
+On BIRD dev (1,534 English questions): Qwen3.5-4B 50.4%, SQLinguist-4B v1 47.1%, SQLinguist-4B 60.2% and OmniSQL-7B 51.8%. In our harness, with the same scorer and greedy decoding, SQLinguist-4B scored 60.2% against 51.8% for OmniSQL-7B. The OmniSQL authors report 63.9% for OmniSQL-7B on BIRD dev with their own prompt and pipeline (https://arxiv.org/abs/2503.02240, Table 4), so this is not a general comparison.
 ## Models and data
 
 - Hugging Face model: https://huggingface.co/Aureliolo/SQLinguist-4B
