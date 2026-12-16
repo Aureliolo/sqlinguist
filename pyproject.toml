@@ -15,6 +15,7 @@ sqlpilot-data = "sqlpilot.data_cli:main"
 pilot-charts = "sqlpilot.charts:main"
 pilot-demo = "sqlpilot.demo:main"
 sqlpilot-card = "sqlpilot.card:main"
+sqlpilot-release-text = "sqlpilot.releasetext:main"
 
 [dependency-groups]
 build = [

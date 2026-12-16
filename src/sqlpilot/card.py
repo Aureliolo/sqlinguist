@@ -209,7 +209,7 @@ LICENSE_ID = re.compile(r"[A-Za-z0-9][\w.-]*")
 SIZE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)[bB]\b")
 
 
-def _name(language: str, *, script: bool = True) -> str:
+def language_name(language: str, *, script: bool = True) -> str:
     name = DEV_NAMES.get(language, language)
     base, _, found = name.removesuffix(")").partition(" (")
     return (
@@ -220,9 +220,9 @@ def _name(language: str, *, script: bool = True) -> str:
 def _script_once(text: str, languages: list[str]) -> str:
     """Keep a language's script note at its first mention only."""
     for x in languages:
-        head, found, tail = text.partition(_name(x))
-        short = _name(x, script=False)
-        text = head + found + tail.replace(_name(x), short)
+        head, found, tail = text.partition(language_name(x))
+        short = language_name(x, script=False)
+        text = head + found + tail.replace(language_name(x), short)
     return text
 
 
@@ -230,7 +230,7 @@ def _quoted(value: str) -> str:
     return json.dumps(value)
 
 
-def _join(names: list[str]) -> str:
+def join_names(names: list[str]) -> str:
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
@@ -295,13 +295,13 @@ def provenance(languages: list[str], machine_made: tuple[str, ...]) -> list[str]
     parts = [
         ENGLISH_NOTE if "en" in languages else "",
         MULTISPIDER_NOTE.format(
-            languages=_join([_name(x) for x in multi]),
+            languages=join_names([language_name(x) for x in multi]),
             verb="comes" if len(multi) == 1 else "come",
         )
         if multi
         else "",
         PORTUGUESE_NOTE if "pt" in languages else "",
-        f"{_join([_name(x) for x in machine])} "
+        f"{join_names([language_name(x) for x in machine])} "
         + MACHINE_NOTE.format(
             verb=_are(machine),
             plural="" if len(machine) == 1 else "s",
@@ -620,7 +620,7 @@ def _training_data(
     languages = sorted(counts, key=lambda language: (language != BASELINE, language))
     source = str(training.get("source", "")).rstrip(".")
     sources = "Spider and BIRD" if bird_trained else "Spider"
-    named = _join([
+    named = join_names([
         SOURCE_NAMES.get(x, x)
         for x, _ in Counter(
             str(row["source"]) for row in rows if "source" in row
@@ -641,7 +641,8 @@ def _training_data(
         "<summary>Rows per language</summary>",
         "",
         *_table(
-            ["Language", "Rows"], [[_name(x), f"{counts[x]:,}"] for x in languages]
+            ["Language", "Rows"],
+            [[language_name(x), f"{counts[x]:,}"] for x in languages],
         ),
         "",
         "</details>",
@@ -673,7 +674,7 @@ def _limitations(
     if machine:
         lines += [
             (
-                f"The test sets for {_join([_name(x) for x in machine])} are"
+                f"The test sets for {join_names(list(map(language_name, machine)))} are"
                 " machine-translated Spider dev questions, not checked by people."
                 " Their scores are reported apart and may differ from scores on"
                 " human-written questions."
@@ -856,7 +857,7 @@ def _size(label: str) -> float | None:
 def _within_noise(within: list[str]) -> str:
     noun = "changes" if len(within) > 1 else "change"
     cause = "their intervals include" if len(within) > 1 else "its interval includes"
-    where = _join([_name(x) for x in within])
+    where = join_names([language_name(x) for x in within])
     return f"The {noun} in {where} {_are(within)} within noise, since {cause} zero."
 
 
@@ -890,7 +891,7 @@ def _reading(
             points = sorted(abs(100 * differences[x].difference) for x in found)
             low, high = f"{points[0]:.1f}", f"{points[-1]:.1f}"
             span = low if low == high else f"{low} to {high}"
-            names = _join([_name(x) for x in found])
+            names = join_names([language_name(x) for x in found])
             plural = "intervals" if len(found) > 1 else "an interval"
             sentences.append(
                 f"Tuning {verb} {span} points in {names}, with {plural} {side} zero."
@@ -962,7 +963,7 @@ def _results(
                 [*pooled_rows, *(differences[x] for x in human)],
                 [
                     *(["All human-checked languages"] * len(pooled_rows)),
-                    *map(_name, human),
+                    *map(language_name, human),
                 ],
             ),
         ),
@@ -976,7 +977,9 @@ def _results(
             "",
             *_table(
                 header,
-                rows([differences[x] for x in machine], list(map(_name, machine))),
+                rows(
+                    [differences[x] for x in machine], list(map(language_name, machine))
+                ),
             ),
             "",
         ]
@@ -1018,8 +1021,8 @@ def _sized(label: str) -> str:
     return f"{label} ({size:g}B)" if size is not None else label
 
 
-def _plain(language: str) -> str:
-    return _name(language, script=False).split(" (")[0]
+def plain_name(language: str) -> str:
+    return language_name(language, script=False).split(" (")[0]
 
 
 def _speed(theirs: list[Prediction], ours: list[Prediction]) -> str:
@@ -1052,7 +1055,7 @@ def _verdict(label: str, found: dict[str, Difference], names: list[str]) -> str:
     kinds = list(dict.fromkeys(verdicts.values()))
 
     def _languages(kind: str) -> str:
-        return _join([_plain(x) for x in names if verdicts[x] == kind])
+        return join_names([plain_name(x) for x in names if verdicts[x] == kind])
 
     if len(kinds) > 1:
         parts = [f"{kind} {label} in {_languages(kind)}" for kind in kinds]
@@ -1072,7 +1075,7 @@ def _versus(
         if names:
             speed = _speed(*shared(predictions, tuned))
             reading = _verdict(_sized(label), found, names)
-            where = _join([_plain(x) for x in names])
+            where = join_names([plain_name(x) for x in names])
             sentences.append(f"On {where}, {_sized(NAME)} {reading}, and {speed}.")
     return [*sentences, ""] if sentences else []
 
@@ -1112,7 +1115,7 @@ def _others(
         lines += [
             [
                 name,
-                _name(x),
+                language_name(x),
                 str(d.questions),
                 _score(d.first_accuracy, d.questions),
                 _score(d.second_accuracy, d.questions),
@@ -1135,7 +1138,7 @@ def _others(
             " Seconds per question are medians of the batched runs."
         ),
         *(
-            [f"{_join(larger)} {_are(larger)} larger than {NAME} ({own:g}B)."]
+            [f"{join_names(larger)} {_are(larger)} larger than {NAME} ({own:g}B)."]
             if larger and own is not None
             else []
         ),
@@ -1264,7 +1267,7 @@ def ablation_reading(
     for names, side, word in ((above, "above", "ahead of"), (below, "below", "behind")):
         if names:
             plural = "intervals" if len(names) > 1 else "an interval"
-            where = _join([_name(x) for x in names])
+            where = join_names([language_name(x) for x in names])
             sentences.append(
                 f"{NAME} is {word} {label} in {where}, with {plural} {side} zero."
             )
@@ -1326,7 +1329,7 @@ def _ablations(
                 ],
                 [
                     [
-                        _name(x),
+                        language_name(x),
                         str(d.questions),
                         _score(d.first_accuracy, d.questions),
                         _score(d.second_accuracy, d.questions),
@@ -1386,7 +1389,7 @@ def _hardness(
     def rows(found: list[HardnessRow], name: str | None = None) -> list[list[str]]:
         return [
             [
-                name or _name(r.language),
+                name or language_name(r.language),
                 r.hardness,
                 str(r.questions),
                 _score(r.first_accuracy, r.questions),
@@ -1400,7 +1403,7 @@ def _hardness(
     machine = [r for r in levels if r.language in machine_made]
     above = [f"{r.language} {r.hardness}" for r in levels if r.interval[0] > 0]
     caption = (
-        f"Only {_join(above)} {'sits' if len(above) == 1 else 'sit'} above zero."
+        f"Only {join_names(above)} {'sits' if len(above) == 1 else 'sit'} above zero."
         if above
         else "No bar sits above zero."
     )

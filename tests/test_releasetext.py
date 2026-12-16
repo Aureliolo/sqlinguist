@@ -1,0 +1,137 @@
+"""The README results and the submission draft: numbers come from the files."""
+
+import json
+from typing import TYPE_CHECKING
+
+import pytest
+
+from sqlpilot.releasetext import (
+    Inputs,
+    main,
+    replace_region,
+    results_section,
+    submission,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from sqlpilot.summary import Prediction
+
+
+def _rows(language: str, every: int, count: int = 100) -> list[Prediction]:
+    return [
+        {
+            "id": i,
+            "language": language,
+            "prediction": "",
+            "gold": "",
+            "correct": i % every == 0,
+            "seconds": 1.0,
+        }
+        for i in range(count)
+    ]
+
+
+def _inputs(*, previous: bool = False, bird: bool = False) -> Inputs:
+    manifest = [
+        {"source": "spider", "db_id": "a", "language": "en"},
+        {"source": "spider", "db_id": "b", "language": "de"},
+        {"source": "bird", "db_id": "c", "language": "en"},
+    ]
+    training = {"rank": 16, "alpha": 32, "epochs": 1, "learning_rate": 0.0003}
+    return Inputs(
+        [*_rows("en", 4), *_rows("it", 4)],
+        [*_rows("en", 2), *_rows("it", 2)],
+        [*_rows("en", 3), *_rows("it", 3)] if previous else [],
+        (("Base", _rows("bird", 4, 40)), ("New", _rows("bird", 2, 40))) if bird else (),
+        ("it",),
+        training,
+        manifest,
+    )
+
+
+def test_the_results_table_reads_every_number_from_the_rows() -> None:
+    text = "\n".join(results_section(_inputs()))
+    assert "| English (en) | 25.0% | 50.0% | +25.0 |" in text
+    assert "| All human-checked languages | 25.0% | 50.0% | +25.0 |" in text
+    assert (
+        "| Italian (it), machine-translated test set | 25.0% | 50.0% | +25.0 |" in text
+    )
+    assert "100 questions per language" in text
+    assert "trained on 3 rows from Spider (2 rows) and BIRD (1 rows)" in text
+
+
+def test_the_first_release_and_bird_paragraphs_appear_only_when_given() -> None:
+    plain = "\n".join(results_section(_inputs()))
+    assert "first release" not in plain
+    assert "On BIRD dev" not in plain
+    text = "\n".join(results_section(_inputs(previous=True, bird=True)))
+    assert (
+        "Against the first release of SQLinguist-4B, the new model scores 50.0%" in text
+    )
+    assert "On BIRD dev (40 English questions): Base 25.0% and New 50.0%." in text
+
+
+def test_the_submission_gives_the_pooled_and_the_range_from_the_rows() -> None:
+    text = "\n".join(submission(_inputs(previous=True, bird=True)))
+    assert "rank 16, alpha 32, 1 epoch, learning rate 0.0003" in text
+    assert (
+        "from +25.0 to +25.0 points across 2 languages, every interval above zero"
+        in text
+    )
+    assert "rises from 25.0% to 50.0%" in text
+    assert "On BIRD dev, Base scores 25.0% and New scores 50.0%." in text
+    assert "Our first release scores 34.0%" in text
+
+
+def test_a_formula_1_row_in_the_training_data_is_refused() -> None:
+    inputs = _inputs()
+    inputs.manifest.append({"source": "bird", "db_id": "formula_1", "language": "en"})
+    with pytest.raises(ValueError, match="formula_1"):
+        _ = results_section(inputs)
+
+
+def test_only_the_region_up_to_reproduce_is_replaced() -> None:
+    readme = "# T\n\n## Results\n\nold\n\n## Reproduce\n\nkeep\n"
+    new = replace_region(readme, ["## Results", "", "fresh", ""])
+    assert new == "# T\n\n## Results\n\nfresh\n\n## Reproduce\n\nkeep\n"
+    with pytest.raises(ValueError, match="no Results"):
+        _ = replace_region("# T\n", [])
+
+
+def test_the_command_writes_both_files(tmp_path: Path) -> None:
+    def write(name: str, rows: list[Prediction]) -> Path:
+        path = tmp_path / name
+        _ = path.write_text("".join(json.dumps(r) + "\n" for r in rows), "utf-8")
+        return path
+
+    manifest = tmp_path / "manifest.jsonl"
+    _ = manifest.write_text(
+        json.dumps({"source": "spider", "db_id": "a", "language": "en"}) + "\n", "utf-8"
+    )
+    training = tmp_path / "training.json"
+    _ = training.write_text(
+        json.dumps({
+            "train_file": "manifest.jsonl",
+            "rank": 16,
+            "alpha": 32,
+            "epochs": 1,
+            "learning_rate": 0.0003,
+        }),
+        "utf-8",
+    )
+    readme = tmp_path / "README.md"
+    _ = readme.write_text("## Results\n\nold\n\n## Reproduce\n", "utf-8")
+    main([
+        str(write("base.jsonl", _rows("en", 4))),
+        str(write("tuned.jsonl", _rows("en", 2))),
+        "--training", str(training),
+        "--readme", str(readme),
+        "--submission", str(tmp_path / "submission.md"),
+    ])  # fmt: skip
+    assert "| English (en) | 25.0% | 50.0% | +25.0 |" in readme.read_text("utf-8")
+    assert "## Reproduce" in readme.read_text("utf-8")
+    assert "rises from 25.0% to 50.0%" in (tmp_path / "submission.md").read_text(
+        "utf-8"
+    )
