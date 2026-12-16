@@ -2,7 +2,7 @@
 
 Code and evaluation for [SQLinguist-4B](https://huggingface.co/Aureliolo/SQLinguist-4B), a 4B model that writes SQLite queries from questions in 10 languages.
 
-**Spider dev, 7 human-checked languages: 70.2% → 79.2% execution accuracy (+8.9 points). BIRD dev: 50.4% → 60.2% (+9.8).**
+**Spider dev, 8 human-checked languages: 69.9% → 79.1% execution accuracy (+9.2 points). BIRD dev: 50.4% → 60.2% (+9.8).**
 
 **At 4B, SQLinguist-4B scores 60.2% on BIRD dev: ahead of GPT-4o-mini and Qwen2.5-Coder-7B, and within 1.7 points of GPT-4o.**
 
