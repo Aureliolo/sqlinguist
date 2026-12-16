@@ -1183,6 +1183,34 @@ def test_a_vote_run_keeps_the_majority_and_writes_every_candidate(
     assert audit[0]["candidates"][0] == "SELECT name FROM nowhere"
 
 
+def test_a_vote_run_refuses_a_greedy_predictions_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    greedy = {"id": 0, "language": "bird", "dtype": "float16"}
+    _ = (out / "predictions-base.jsonl").write_text(
+        json.dumps(greedy) + "\n", encoding="utf-8"
+    )
+    fake_voting_generator(monkeypatch, {})
+    bird = str(write_bird(tmp_path, db))
+    with pytest.raises(ValueError, match="vote"):
+        main(["--bird", bird, "--vote", "3", "--output", str(out)])
+
+
+def test_a_greedy_run_refuses_a_vote_predictions_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
+) -> None:
+    out = tmp_path / "out"
+    fake_voting_generator(monkeypatch, {})
+    bird = str(write_bird(tmp_path, db))
+    main(["--bird", bird, "--vote", "3", "--output", str(out)])
+    rows = (out / "predictions-base.jsonl").read_text("utf-8").splitlines()
+    assert json.loads(rows[0])["vote"] == "3@0.8/0.95"
+    with pytest.raises(ValueError, match="vote"):
+        main(["--bird", bird, "--output", str(out)])
+
+
 def test_a_greedy_run_writes_no_candidates_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db: Path
 ) -> None:

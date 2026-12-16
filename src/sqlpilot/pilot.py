@@ -503,10 +503,13 @@ def generate_split[T](
     return merged, min(first_size, second_size)
 
 
-def finished(output: Path, dtype: str = "float16") -> set[tuple[str, int]]:
+def finished(
+    output: Path, dtype: str = "float16", vote: str = ""
+) -> set[tuple[str, int]]:
     """Read the keys already written, dropping a last line cut off by a killed run.
 
     Rows without a dtype come from the float16 Kaggle run. Another precision is refused.
+    Rows without a vote come from a greedy run. Another vote setting is refused too.
     """
     if not output.exists():
         return set()
@@ -523,6 +526,10 @@ def finished(output: Path, dtype: str = "float16") -> set[tuple[str, int]]:
         if row.get("dtype", "float16") != dtype:
             msg = f"{output.name} holds {row.get('dtype', 'float16')} rows, not {dtype}"
             raise ValueError(msg)
+        if row.get("vote", "") != vote:
+            have = row.get("vote", "") or "none"
+            msg = f"{output.name} holds vote {have} rows, not {vote or 'none'}"
+            raise ValueError(msg)
     return {(row["language"], row["id"]) for row in rows}
 
 
@@ -533,6 +540,7 @@ class RunOptions:
     dtype: str = "float16"
     prompt_version: str = DEFAULT_PROMPT_VERSION
     sampler: Callable[[list[str]], list[list[str]]] | None = None
+    vote: str = ""
 
 
 def _lines(
@@ -554,6 +562,8 @@ def _lines(
         "batch_size": size,
         "dtype": options.dtype,
     }
+    if options.vote:
+        row["vote"] = options.vote
     if options.keep_raw and options.sampler is None:
         row["raw"] = None if texts is None else texts[0]
     if texts is None:
@@ -583,7 +593,7 @@ def run(
     prediction and the whole set goes to the candidates file beside the output.
     """
     audit = output.with_name(output.name.replace("predictions-", "candidates-", 1))
-    done = finished(output, options.dtype)
+    done = finished(output, options.dtype, options.vote)
     pending = [q for q in questions if (q.language, q.id) not in done]
     schemas: dict[Path, str] = {}
     start = 0
@@ -766,6 +776,9 @@ def main(argv: list[str] | None = None) -> None:
             bare_sql=args.bare_sql,
             dtype=args.dtype,
             prompt_version=args.prompt_version,
+            vote=""
+            if args.vote is None
+            else f"{args.vote}@{args.temperature}/{args.top_p}",
             sampler=None
             if args.vote is None
             else partial(
