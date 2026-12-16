@@ -108,6 +108,13 @@ def test_a_language_with_scores_for_one_model_only_reads_pending() -> None:
     assert "| Spider dev, English | 20 | 25.0% |" in card
 
 
+def test_an_unscored_machine_language_has_no_row_in_the_card() -> None:
+    card = _card(languages=("en", "it"))
+    assert "| Spider dev, Italian ¹ |" in card
+    assert "Hindi" not in card.split("## Results")[1].split("## Training")[0]
+    assert "| Spider dev, Hindi" not in card
+
+
 def _quickstart(card: str) -> str:
     found = re.search(
         r"```python\n(import re.*?)\n```\n\nRun the generated", card, re.DOTALL

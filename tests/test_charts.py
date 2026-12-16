@@ -80,6 +80,18 @@ def test_machine_translated_languages_sit_in_their_own_group() -> None:
     assert rows[groups[0] + 1].label == "English"  # type: ignore[union-attr]
 
 
+def test_an_unscored_machine_language_is_left_out_of_the_chart() -> None:
+    rows = accuracy_rows(_scores(("en", "it")))
+    assert Pending("Hindi") not in rows
+    assert all(getattr(r, "label", "") != "Hindi" for r in rows)
+
+
+def test_no_machine_group_when_no_machine_language_is_scored() -> None:
+    rows = accuracy_rows(_scores(("en", "de")))
+    labels = [r.label for r in rows if isinstance(r, Group)]
+    assert "Spider dev, our machine translations" not in labels
+
+
 def test_hindi_is_machine_translated_whatever_its_score() -> None:
     rows = accuracy_rows(_scores(("en", "hi")))
     groups = [i for i, r in enumerate(rows) if isinstance(r, Group)]

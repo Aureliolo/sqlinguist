@@ -10,7 +10,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import FancyBboxPatch, Rectangle
 
-from sqlpilot.scores import BASE, HUMAN, MACHINE, NAME, NAMES, Scores
+from sqlpilot.scores import BASE, HUMAN, NAME, NAMES, Scores
 from sqlpilot.summary import LEVELS
 
 if TYPE_CHECKING:
@@ -103,13 +103,20 @@ def _block(
 
 def accuracy_rows(scores: Scores) -> list[Row]:
     bird = scores.bird
+    machine = scores.machine_languages()
     return [
         Group(
             f"Spider dev, human-checked questions ({scores.questions:,} per language)"
         ),
         *_block(scores, HUMAN, first="en"),
-        Group("Spider dev, our machine translations"),
-        *_block(scores, MACHINE),
+        *(
+            [
+                Group("Spider dev, our machine translations"),
+                *_block(scores, machine),
+            ]
+            if machine
+            else []
+        ),
         Group(
             f"BIRD dev, English ({bird.questions:,} questions)"
             if bird

@@ -39,7 +39,6 @@ from sqlpilot.scores import (
     BASE,
     HUMAN,
     LANGUAGES,
-    MACHINE,
     NAME,
     NAMES,
     OMNISQL,
@@ -334,7 +333,8 @@ def _results(scores: Scores) -> list[str]:
             f"**{_interval(human)}**",
         ])
     lines += [
-        row(f"Spider dev, {NAMES[x]}", scores.spider.get(x), " ¹") for x in MACHINE
+        row(f"Spider dev, {NAMES[x]}", scores.spider.get(x), " ¹")
+        for x in scores.machine_languages()
     ]
     if bird := scores.bird:
         lines.append(row("BIRD dev, English", bird))
