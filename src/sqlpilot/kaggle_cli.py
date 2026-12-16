@@ -33,7 +33,7 @@ HINT = "Set MSYS_NO_PATHCONV=1 when running from Git Bash."
 REWRITTEN = re.compile(r"[A-Za-z]:[\\/].*kaggle[\\/]")
 MAIN_CALL = "    main()\n"
 IMPORT_LINE = (
-    "from sqlpilot.execacc import bird_match, execution_match, open_readonly\n"
+    "from sqlpilot.execacc import bird_match, choose, execution_match, open_readonly\n"
 )
 
 
