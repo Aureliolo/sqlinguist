@@ -4,37 +4,29 @@ SQLinguist-4B is Qwen3.5-4B fine-tuned to write SQL from questions in ten langua
 
 ## Results
 
-Execution accuracy on Spider dev, 1,034 questions per language. Change is in points.
+Execution accuracy on Spider dev, 1,034 questions per language. Both models got prompt version v2 in one user turn. Change is in points.
 
 | Language | Qwen3.5-4B | SQLinguist-4B | Change |
 | --- | --- | --- | --- |
-| All human-checked languages | 69.6% | 76.8% | +7.1 |
-| English (en) | 76.2% | 81.4% | +5.2 |
-| German (de) | 74.5% | 80.4% | +5.9 |
-| French (fr) | 73.2% | 78.6% | +5.4 |
-| Japanese (ja) | 63.5% | 71.8% | +8.2 |
-| Chinese (zh) | 68.7% | 75.8% | +7.2 |
-| Spanish (es) | 71.3% | 79.9% | +8.6 |
-| Vietnamese (vi) | 63.2% | 69.9% | +6.8 |
-| Portuguese (pt) | 66.6% | 76.4% | +9.8 |
-| Italian (it), machine-translated test set | 72.1% | 78.3% | +6.2 |
-| Hindi (hi), machine-translated test set | 70.0% | 77.2% | +7.2 |
+| All human-checked languages | 76.5% | 84.0% | +7.5 |
+| English (en) | 76.5% | 84.0% | +7.5 |
 
-Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The Change column is computed from the question counts, so it can differ by 0.1 from the difference of the rounded percentages. Every row has a 95% interval above zero, not adjusted for testing ten languages. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
+Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The Change column is computed from the question counts, so it can differ by 0.1 from the difference of the rounded percentages. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
 
-On the same full dev sets, SQLinguist-4B beats an English-only run with the same LoRA size and learning rate, trained for 4 epochs, by 2.7 points pooled over the human-checked languages (95% interval +1.7 to +3.8). The largest gains are in Vietnamese, Portuguese and Spanish. In English, German, French, Italian and Hindi the difference to English-only is within noise, since the intervals include zero. It beats the first ten-language run (rank 64, alpha 128, learning rate 1e-5, 2 epochs) by 3.8 points (interval +2.8 to +4.9). The model card has the full tables.
+Against the first release of SQLinguist-4B, the new model scores 84.0% against 81.4% pooled over the human-checked languages, +2.6 [+0.4, +4.7] points, on the questions both were scored on.
 
-On English, German and Chinese, SQLinguist-4B (4B) is level with OmniSQL-7B (7B), within noise (+0.7 to +2.7 points), and answers about 4 times faster. Each was scored on the same 300 questions per language. SQLinguist-4B scores 83.0%, 83.0% and 78.0%. OmniSQL-7B scores 80.7%, 80.3% and 77.3%. The differences are +2.3 [-2.7, +7.0], +2.7 [-2.0, +7.7] and +0.7 [-4.3, +6.0], and every interval includes zero. SQLinguist-4B takes 0.84 s per question and OmniSQL-7B takes 3.67 to 4.00 s.
+On BIRD dev (1,534 English questions): Qwen3.5-4B 50.4%, SQLinguist-4B v1 47.1%, SQLinguist-4B 60.2% and OmniSQL-7B 51.8%.
 
 ## Models and data
 
-- Model on Hugging Face: https://huggingface.co/Aureliolo/SQLinguist-4B
-- Training data on Hugging Face (CC BY-SA 4.0): https://huggingface.co/datasets/Aureliolo/sqlinguist-spider-multilingual
-- Model on Kaggle: https://www.kaggle.com/models/aureliolo/sqlinguist-4b
-- Public Kaggle notebook that reruns a short eval subset: https://www.kaggle.com/code/aureliolo/sqlinguist-4b-rerun
-- Demo page on Hugging Face Spaces: https://huggingface.co/spaces/Aureliolo/sqlinguist-demo
+- Hugging Face model: https://huggingface.co/Aureliolo/SQLinguist-4B
+- Hugging Face dataset: https://huggingface.co/datasets/Aureliolo/sqlinguist-spider-multilingual
+- Kaggle model: https://www.kaggle.com/models/aureliolo/sqlinguist-4b
+- Kaggle notebook (reruns a short scored sample): https://www.kaggle.com/code/aureliolo/sqlinguist-4b-rerun
+- Code repository: https://github.com/Aureliolo/sqlinguist
+- Demo page: https://huggingface.co/spaces/Aureliolo/sqlinguist-demo
 
-The training data is about 2,500 Spider train questions, translated into nine languages plus the English original with Adaption's Adaptive Data. Every row was checked by execution. It comes to about 25,000 rows.
+The model was trained on 51,181 rows from Spider (24,434 rows), BIRD (16,747 rows) and SynSQL-2.5M (10,000 rows). The Spider rows are questions in 10 languages. The BIRD questions that are hard are also translated, with English hints. formula_1, one of the BIRD dev databases, is not in the training rows.
 
 ## Reproduce
 
@@ -67,7 +59,7 @@ uv run sqlpilot-data release --rows picked.jsonl --joined joined.jsonl --dev-en 
 
 ### Train
 
-Training runs on Adaption's AutoScientist, outside this repo. Upload `train-raw.jsonl` in raw mode, mapping `prompt` to prompt and `completion` to completion. The model is a LoRA adapter on Qwen3.5-4B with rank 32, alpha 64, 1 epoch and learning rate 1e-4. Because the training prompt holds the system text in the user turn, evaluate it with `--single-turn`.
+Training runs on Adaption's AutoScientist, outside this repo. Upload `train-raw.jsonl` in raw mode, mapping `prompt` to prompt and `completion` to completion. The model is a LoRA adapter on Qwen3.5-4B with rank 16, alpha 32, 1 epoch and learning rate 3e-4. Because the training prompt holds the system text in the user turn, evaluate it with `--single-turn`.
 
 ### Evaluate on Kaggle
 
