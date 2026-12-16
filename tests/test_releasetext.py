@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from sqlpilot.releasetext import (
+    NAME,
     Inputs,
     main,
     replace_region,
@@ -44,7 +45,13 @@ def _inputs(*, previous: bool = False, bird: bool = False) -> Inputs:
         [*_rows("en", 4), *_rows("it", 4)],
         [*_rows("en", 2), *_rows("it", 2)],
         [*_rows("en", 3), *_rows("it", 3)] if previous else [],
-        (("Base", _rows("bird", 4, 40)), ("New", _rows("bird", 2, 40))) if bird else (),
+        (
+            ("Base", _rows("bird", 4, 40)),
+            (NAME, _rows("bird", 2, 40)),
+            ("OmniSQL-7B", _rows("bird", 4, 40)),
+        )
+        if bird
+        else (),
         ("it",),
         training,
         manifest,
@@ -70,7 +77,12 @@ def test_the_first_release_and_bird_paragraphs_appear_only_when_given() -> None:
     assert (
         "Against the first release of SQLinguist-4B, the new model scores 50.0%" in text
     )
-    assert "On BIRD dev (40 English questions): Base 25.0% and New 50.0%." in text
+    assert "On BIRD dev (40 English questions): Base 25.0%" in text
+    assert "SQLinguist-4B scored 50.0% against 25.0% for OmniSQL-7B" in text
+    assert "report 63.9% for OmniSQL-7B on BIRD dev with their own prompt" in text
+    assert "https://arxiv.org/abs/2503.02240" in text
+    assert "add reinforcement learning, voting, repair or agent steps" in text
+    assert "report 63.9%" not in "\n".join(results_section(_inputs(previous=True)))
 
 
 def test_the_submission_gives_the_pooled_and_the_range_from_the_rows() -> None:
@@ -81,7 +93,8 @@ def test_the_submission_gives_the_pooled_and_the_range_from_the_rows() -> None:
         in text
     )
     assert "rises from 25.0% to 50.0%" in text
-    assert "On BIRD dev, Base scores 25.0% and New scores 50.0%." in text
+    assert "On BIRD dev, Base scores 25.0%" in text
+    assert "so this is not a general comparison" in text
     assert "Our first release scores 34.0%" in text
 
 

@@ -8,14 +8,15 @@ Execution accuracy on Spider dev, 1,034 questions per language. Both models got 
 
 | Language | Qwen3.5-4B | SQLinguist-4B | Change |
 | --- | --- | --- | --- |
-| All human-checked languages | 76.5% | 84.0% | +7.5 |
+| All human-checked languages | 74.7% | 82.5% | +7.8 |
 | English (en) | 76.5% | 84.0% | +7.5 |
+| German (de) | 72.9% | 81.0% | +8.1 |
 
 Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The Change column is computed from the question counts, so it can differ by 0.1 from the difference of the rounded percentages. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
 
-Against the first release of SQLinguist-4B, the new model scores 84.0% against 81.4% pooled over the human-checked languages, +2.6 [+0.4, +4.7] points, on the questions both were scored on.
+Against the first release of SQLinguist-4B, the new model scores 82.5% against 80.9% pooled over the human-checked languages, +1.6 [-0.2, +3.3] points, on the questions both were scored on.
 
-On BIRD dev (1,534 English questions): Qwen3.5-4B 50.4%, SQLinguist-4B v1 47.1%, SQLinguist-4B 60.2% and OmniSQL-7B 51.8%.
+On BIRD dev (1,534 English questions): Qwen3.5-4B 50.4%, SQLinguist-4B v1 47.1%, SQLinguist-4B 60.2% and OmniSQL-7B 51.8%. In our harness, with the same scorer and greedy decoding, SQLinguist-4B scored 60.2% against 51.8% for OmniSQL-7B. The OmniSQL authors report 63.9% for OmniSQL-7B on BIRD dev with their own prompt and pipeline (https://arxiv.org/abs/2503.02240, Table 4), so this is not a general comparison. Published small models that score higher on BIRD dev add reinforcement learning, voting, repair or agent steps, which this model does not.
 
 ## Models and data
 

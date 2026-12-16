@@ -41,6 +41,8 @@ LINKS = (
     ("Code repository", "https://github.com/Aureliolo/sqlinguist"),
     ("Demo page", "https://huggingface.co/spaces/Aureliolo/sqlinguist-demo"),
 )
+OMNISQL_PAPER = "https://arxiv.org/abs/2503.02240"
+OMNISQL_PAPER_BIRD = "63.9%"
 SOURCE_NAMES = {"spider": "Spider", "bird": "BIRD", "synsql": "SynSQL-2.5M"}
 
 
@@ -215,7 +217,7 @@ def _bird_text(inputs: Inputs) -> list[str]:
     return [
         (
             f"On BIRD dev ({len(next(iter(scores.values()))):,} English questions):"
-            f" {join_names(parts)}."
+            f" {join_names(parts)}.{_caveat(inputs)}"
         ),
         "",
     ]
@@ -294,6 +296,22 @@ def _bird_sentence(inputs: Inputs) -> str:
         " On BIRD dev, "
         + join_names([f"{k} scores {percent(v)}" for k, v in scores.items()])
         + "."
+        + _caveat(inputs)
+    )
+
+
+def _caveat(inputs: Inputs) -> str:
+    own = {label: _accuracy(_bird_rows(rows)) for label, rows in inputs.bird}
+    if "OmniSQL-7B" not in own or NAME not in own:
+        return ""
+    return (
+        f" In our harness, with the same scorer and greedy decoding, {NAME} scored"
+        f" {percent(own[NAME])} against {percent(own['OmniSQL-7B'])} for OmniSQL-7B."
+        f" The OmniSQL authors report {OMNISQL_PAPER_BIRD} for OmniSQL-7B on BIRD dev"
+        f" with their own prompt and pipeline ({OMNISQL_PAPER}, Table 4),"
+        " so this is not a general comparison."
+        " Published small models that score higher on BIRD dev add reinforcement"
+        " learning, voting, repair or agent steps, which this model does not."
     )
 
 
