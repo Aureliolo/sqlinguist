@@ -109,7 +109,7 @@ def lead(tuned: float) -> str:
     ]
     names = [x.removesuffix("-Instruct") for x in names]
     gap = gap_to_gpt4o(tuned)
-    if gap <= 0:
+    if gap < 0:
         names.insert(0, GPT4O)
     clauses = [
         *([f"ahead of {_joined(names)}"] if names else []),
@@ -118,6 +118,8 @@ def lead(tuned: float) -> str:
             if 0 < gap < NEAR
             else [f"{gap:.1f} points behind {GPT4O}"]
             if gap >= NEAR
+            else [f"level with {GPT4O}"]
+            if gap == 0
             else []
         ),
     ]

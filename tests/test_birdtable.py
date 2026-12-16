@@ -56,6 +56,14 @@ def test_a_score_above_gpt4o_puts_it_among_the_names_passed() -> None:
     assert "ahead of GPT-4o, GPT-4o-mini and " in lead(62.5)
 
 
+def test_a_tie_with_gpt4o_is_level_not_ahead() -> None:
+    for tuned in (61.9, round(100 * 949 / 1534, 1)):
+        text = lead(tuned)
+        assert "level with GPT-4o" in text
+        assert "ahead of GPT-4o," not in text
+        assert "ahead of GPT-4o-mini" in text
+
+
 @pytest.mark.parametrize(
     ("tuned", "near"), [(60.2, True), (60.0, True), (59.8, False), (62.0, True)]
 )
