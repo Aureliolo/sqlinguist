@@ -1,6 +1,7 @@
 """The README results and the submission draft: numbers come from the files."""
 
 import json
+import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -84,7 +85,7 @@ def test_the_first_release_and_bird_paragraphs_appear_only_when_given() -> None:
     assert "a change of +25.0 points with a paired 95% interval of [" in text
     assert "a supervised fine-tune nearly twice this size, reports 63.9%" in text
     assert "(https://arxiv.org/abs/2503.02240, Table 4)" in text
-    assert "OmniSQL-7B scored 25.0% and SQLinguist-4B scored 50.0%" in text
+    assert "OmniSQL-7B scored" not in text
     assert "reports 63.9%" not in "\n".join(results_section(_inputs(previous=True)))
 
 
@@ -98,7 +99,7 @@ def test_the_submission_gives_the_pooled_and_the_range_from_the_rows() -> None:
     assert "rises from 25.0% to 50.0%" in text
     assert text.count("On BIRD dev") == 1
     assert "Qwen3.5-4B scores 25.0% and SQLinguist-4B scores 50.0%" in text
-    assert "so this is not a general comparison" in text
+    assert "so this is not a general comparison" not in text
     assert "Our first release scores 34.0%" in text
 
 
@@ -134,7 +135,13 @@ def test_the_title_counts_the_scored_languages_and_the_text_makes_no_speed_claim
         assert banned not in text
         assert banned not in "\n".join(results_section(_inputs(bird=True)))
     assert "chosen by their scores on Spider dev" in text
-    assert "BIRD dev was not used for any choice" in text
+    assert "BIRD dev was not used for any choice" not in text
+    assert "Errors on BIRD dev shaped the v2 prompt" in text
+    tuned = re.search(r"tuned on questions in (\d+) languages", text)
+    rows = re.search(r"Spider rows are questions in (\d+) languages", text)
+    assert tuned
+    assert rows
+    assert tuned.group(1) == rows.group(1)
     assert "checked by database name" in text
 
 
@@ -178,7 +185,7 @@ def test_a_voting_row_is_reported_apart_and_the_caveat_speaks_of_greedy_only() -
     for text in ("\n".join(results_section(inputs)), "\n".join(submission(inputs))):
         assert "Voting scores, reported apart from the greedy ones" in text
         assert f"{label} 100.0%" in text
-        assert "OmniSQL-7B scored 25.0% and SQLinguist-4B scored 50.0%" in text
+        assert "OmniSQL-7B scored" not in text
         greedy = text.split("Voting scores")[0]
         assert "majority vote" not in greedy
 

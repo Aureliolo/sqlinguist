@@ -54,18 +54,18 @@ STYLE_TAG = "style difference only"
 SAMPLING = (
     "The examples are a seeded random sample, fixed and broken questions in about"
     " their real ratio. Fixes where the base query was wrong in meaning come first."
-    f" A fix tagged {STYLE_TAG} has the same words as gold apart from aliases, case,"
-    " quotes and table prefixes, so the base was marked wrong by the check and not"
-    " by its meaning. Highlighted words are where a query differs from gold."
+    f" A fix tagged {STYLE_TAG} has the same words as gold in the same order apart"
+    " from alias names, case and quotes, so the base was marked wrong by the check"
+    " and not by its meaning. Highlighted words are where a query differs from gold."
 )
-STYLE_NOISE = re.compile(r"\bas\s+\w+|\b\w+\.|[\"`'\[\]();,]", re.IGNORECASE)
+STYLE_NOISE = re.compile(r"\bas\s+\w+|[\"`'\[\];]", re.IGNORECASE)
 
 
-def _style_only(query: str, gold: str) -> bool:
-    """Say whether two queries hold the same words once aliases and quoting are gone."""
+def style_only(query: str, gold: str) -> bool:
+    """Say whether two queries read the same once alias names and quoting are gone."""
 
     def words(text: str) -> list[str]:
-        return sorted(STYLE_NOISE.sub(" ", text.lower()).split())
+        return STYLE_NOISE.sub(" ", text.lower()).split()
 
     return words(query) == words(gold)
 
@@ -441,7 +441,7 @@ def _view(
     broken = found(base_right=True, tuned_right=False)
     both = found(base_right=False, tuned_right=False)
     lost = _lost(len(fixed), len(broken))
-    style = [i for i in fixed if _style_only(base[i]["prediction"], tuned[i]["gold"])]
+    style = [i for i in fixed if style_only(base[i]["prediction"], tuned[i]["gold"])]
     first = pick([i for i in fixed if i not in style], SAMPLE - lost, "")
     cards = "".join([
         *first,

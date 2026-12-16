@@ -1190,7 +1190,7 @@ def test_the_selection_note_and_the_intended_user_are_on_the_card() -> None:
     card = _card({"en": (4, 2)})
     assert "chosen by their scores on Spider dev" in card
     assert "not a sealed test" in card
-    assert "BIRD dev was not used for any choice" in card
+    assert "Errors on BIRD dev shaped the v2 prompt" in card
     assert "German- or Hindi-speaking analyst" in card
 
 

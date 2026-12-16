@@ -1095,8 +1095,8 @@ OMNISQL_PAPER = "https://arxiv.org/abs/2503.02240"
 OMNISQL_PAPER_BIRD = "63.9%"
 SELECTION_NOTE = (
     "Prompt version v2 and the v2 training data were chosen by their scores on Spider"
-    " dev, so the Spider dev scores are not a sealed test. BIRD dev was not used for"
-    " any choice."
+    " dev, so the Spider dev scores are not a sealed test. Errors on BIRD dev shaped"
+    " the v2 prompt, so BIRD dev is not a sealed test either."
 )
 
 

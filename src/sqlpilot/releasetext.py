@@ -15,7 +15,6 @@ from typing import Any
 from sqlpilot.adaption import Stage, load_stages, section, sentence
 from sqlpilot.card import (
     SELECTION_NOTE,
-    bird_footnote,
     bird_lead,
     gap_points,
     gap_reading,
@@ -155,6 +154,10 @@ def _check_formula(inputs: Inputs) -> None:
         raise ValueError(msg)
 
 
+def _spider_language_count(inputs: Inputs) -> int:
+    return len({str(r["language"]) for r in inputs.manifest if r["source"] == "spider"})
+
+
 def _training_sentence(inputs: Inputs) -> str:
     _check_formula(inputs)
     counts = _manifest_counts(inputs)
@@ -162,15 +165,12 @@ def _training_sentence(inputs: Inputs) -> str:
         f"{SOURCE_NAMES.get(source, source)} ({count:,} rows)"
         for source, count in counts.most_common()
     ]
-    spider_languages = {
-        str(r["language"]) for r in inputs.manifest if r["source"] == "spider"
-    }
     return (
         f"The model was trained on {len(inputs.manifest):,} rows from"
         f" {join_names(parts)}. The Spider rows are questions in"
-        f" {len(spider_languages)} languages. The BIRD questions that are hard are also"
-        " translated, with English hints. formula_1, one of the BIRD dev databases,"
-        " is not in the training rows."
+        f" {_spider_language_count(inputs)} languages. The BIRD questions that are hard"
+        " are also translated, with English hints. formula_1, one of the BIRD dev"
+        " databases, is not in the training rows."
     )
 
 
@@ -275,9 +275,7 @@ def _bird_paragraph(inputs: Inputs) -> str:
             f"{label} {percent(_accuracy(_bird_rows(rows)))}" for label, rows in greedy
         ]
         lead = f"On BIRD dev: {join_names(scores)}."
-    return " ".join(
-        x for x in (lead, _vote_text(inputs).strip(), bird_footnote(greedy)) if x
-    )
+    return " ".join(x for x in (lead, _vote_text(inputs).strip()) if x)
 
 
 def submission(inputs: Inputs) -> list[str]:
@@ -306,7 +304,8 @@ def submission(inputs: Inputs) -> list[str]:
             "Most people who could ask a database a question do not write SQL, and"
             " many of them do not ask in English. Small open models write good SQL"
             f" from English questions but lose accuracy in other languages. {NAME}"
-            f" is Qwen3.5-4B tuned on questions in {len(found)} languages."
+            f" is Qwen3.5-4B tuned on questions in {_spider_language_count(inputs)}"
+            " languages."
         ),
         "",
         (

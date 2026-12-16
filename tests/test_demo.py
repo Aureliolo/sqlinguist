@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sqlpilot.demo import Options, build, main, space_readme
+from sqlpilot.demo import Options, build, main, space_readme, style_only
 from sqlpilot.summary import compare
 
 if TYPE_CHECKING:
@@ -643,7 +643,7 @@ def test_machine_translated_languages_have_their_own_colour() -> None:
     assert "machine" not in plain
 
 
-STYLE_WRONG = "SELECT T1.name_ FROM singer_ AS T1"
+STYLE_WRONG = 'select "name_" from singer_ as s'
 MEANING_WRONG = "SELECT age_ FROM concert_"
 GOLD = "SELECT name_ FROM singer_"
 
@@ -663,6 +663,15 @@ def _fixes(styles: int, meanings: int) -> tuple[list[Prediction], list[Predictio
             "correct": True, "seconds": 1.0,
         })  # fmt: skip
     return base, tuned
+
+
+def test_a_prefix_that_changes_the_table_is_not_a_style_difference() -> None:
+    assert not style_only("SELECT T1.name FROM a AS T1", "SELECT T2.name FROM a AS T1")
+    assert not style_only(
+        "SELECT x FROM a JOIN b WHERE y", "SELECT x FROM a WHERE y JOIN b"
+    )
+    assert not style_only("SELECT count(x) FROM a", "SELECT count x FROM a")
+    assert style_only('SELECT "x" FROM a AS q;', "select x from a")
 
 
 def test_fixes_that_change_the_meaning_come_before_style_only_fixes() -> None:
