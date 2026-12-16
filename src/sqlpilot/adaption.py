@@ -1,6 +1,6 @@
 """What Adaption's tools did in the release: counts from the build files, and the text.
 
-Usage: stages = load_stages(training, folder); totals(stages); translation_table(stages)
+Usage: stages = load_stages(training, folder), then totals(stages) and translation_table(stages)
 The training JSON key adaptive_data lists one entry per translation job, each with a
 source name and the paths (relative to the training JSON's folder) of the upload
 (job), the service's download (translated) and the checked rows (joined). An optional
