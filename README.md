@@ -40,7 +40,18 @@ uv run poe gate
 
 ### Build the training data
 
-`sqlpilot-data` builds the translated Spider train set. Every path is an argument and nothing calls the network.
+`sqlpilot-data` builds the training data. Every path is an argument and nothing calls the network. The model trains on the v2 file from `build`, which combines Spider, BIRD and SynSQL-2.5M. The older commands below (`filter` to `release`) build the translated Spider part and the dataset release.
+
+```
+uv run sqlpilot-data bird-select --train BIRD_TRAIN.json --databases BIRD_DB_DIR --dev BIRD_DEV.json --out bird-picked.jsonl
+uv run sqlpilot-data bird-job --rows bird-picked.jsonl --out bird-job.jsonl
+uv run sqlpilot-data bird-join --rows bird-picked.jsonl --translated bird-translated.jsonl --out bird-joined.jsonl
+uv run sqlpilot-data build --spider SPIDER_DIR --spider-joined joined.jsonl --spider-english picked.jsonl --bird BIRD_TRAIN.json --bird-db BIRD_DB_DIR --synsql SYNSQL.json --synsql-db SYNSQL_DB_DIR --spider-dev dev.json --bird-dev BIRD_DEV.json --bird-translated bird-joined.jsonl --out-dir v2
+```
+
+- `bird-select` picks the hardest BIRD train questions that run, skipping dev databases.
+- `bird-job` and `bird-join` translate those questions and check the translations like `job` and `join` do.
+- `build` writes the v2 training file and its manifest, and refuses rows from any test database.
 
 ```
 uv run sqlpilot-data filter --spider SPIDER_DIR --out filtered.jsonl --test-set NAME=dev.json

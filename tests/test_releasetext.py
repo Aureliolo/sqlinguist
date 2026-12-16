@@ -1,6 +1,7 @@
 """The README results and the submission draft: numbers come from the files."""
 
 import json
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -81,7 +82,7 @@ def test_the_first_release_and_bird_paragraphs_appear_only_when_given() -> None:
     assert "SQLinguist-4B scored 50.0% against 25.0% for OmniSQL-7B" in text
     assert "report 63.9% for OmniSQL-7B on BIRD dev with their own prompt" in text
     assert "https://arxiv.org/abs/2503.02240" in text
-    assert "add reinforcement learning, voting, repair or agent steps" in text
+    assert "reinforcement learning" not in text
     assert "report 63.9%" not in "\n".join(results_section(_inputs(previous=True)))
 
 
@@ -96,6 +97,43 @@ def test_the_submission_gives_the_pooled_and_the_range_from_the_rows() -> None:
     assert "On BIRD dev, Base scores 25.0%" in text
     assert "so this is not a general comparison" in text
     assert "Our first release scores 34.0%" in text
+
+
+def test_partial_base_scores_are_refused() -> None:
+    inputs = _inputs()
+    inputs.base[:] = [*_rows("en", 4), *_rows("it", 4, 50)]
+    with pytest.raises(ValueError, match="same languages"):
+        _ = results_section(inputs)
+    inputs.base[:] = _rows("en", 4)
+    with pytest.raises(ValueError, match="same languages"):
+        _ = submission(inputs)
+
+
+def test_the_previous_release_reading_follows_the_interval() -> None:
+    def text(previous: list[Prediction]) -> str:
+        inputs = replace(_inputs(), previous=previous)
+        return "\n".join(results_section(inputs)) + "\n".join(submission(inputs))
+
+    behind = text([*_rows("en", 1), *_rows("it", 1)])
+    assert "behind, with the interval below zero" in behind
+    assert "ahead" not in behind
+    level = text([*_rows("en", 2), *_rows("it", 2)])
+    assert "level within noise" in level
+    assert "points ahead" not in level
+    ahead = text([*_rows("en", 4), *_rows("it", 4)])
+    assert "ahead, with the interval above zero" in ahead
+
+
+def test_a_voting_row_is_reported_apart_and_the_caveat_speaks_of_greedy_only() -> None:
+    inputs = _inputs(bird=True)
+    label = f"{NAME}, majority vote over 8 samples (not greedy)"
+    inputs = replace(inputs, bird=(*inputs.bird, (label, _rows("bird", 1, 40))))
+    for text in ("\n".join(results_section(inputs)), "\n".join(submission(inputs))):
+        assert "Voting scores, reported apart from the greedy ones" in text
+        assert f"{label} 100.0%" in text
+        assert "SQLinguist-4B scored 50.0% against 25.0% for OmniSQL-7B" in text
+        greedy = text.split("Voting scores")[0]
+        assert "majority vote" not in greedy
 
 
 def test_a_formula_1_row_in_the_training_data_is_refused() -> None:

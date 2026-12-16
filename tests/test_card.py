@@ -1281,6 +1281,21 @@ def test_other_models_scored_with_another_prompt_version_are_not_called_the_same
     assert "SQLinguist-4B got prompt version v2" in card
 
 
+def test_other_models_reproduce_lines_carry_their_own_prompt_version() -> None:
+    base, tuned = _pair({"en": (4, 2)})
+    options = replace(
+        _options(),
+        others=(("OmniSQL-7B", _answers({"en": range(100)}, 3)),),
+        other_hubs=(("OmniSQL-7B", "Org/OmniSQL-7B"),),
+        other_prompt_version="v1",
+    )
+    card = build_card(base, tuned, ["easy"] * 100, {}, options)
+    other = next(x for x in card.splitlines() if "--hub-model Org/OmniSQL-7B" in x)
+    assert other.endswith("--prompt-version v1")
+    tuned_line = next(x for x in card.splitlines() if "--slug sqlpilot-tuned" in x)
+    assert tuned_line.endswith("--prompt-version v2")
+
+
 def test_a_previous_release_gets_its_own_heading() -> None:
     base, tuned = _pair({"en": (4, 2)})
     options = replace(

@@ -86,6 +86,30 @@ def _accuracy(rows: list[Prediction]) -> float:
     return sum(p["correct"] for p in rows) / len(rows)
 
 
+def _is_vote(label: str) -> bool:
+    return "vote" in label.lower() or "voting" in label.lower()
+
+
+def _check_complete(inputs: Inputs) -> None:
+    base = Counter(p["language"] for p in inputs.base if p["language"] != BIRD)
+    tuned = Counter(p["language"] for p in inputs.tuned if p["language"] != BIRD)
+    if base != tuned or len(set(tuned.values())) > 1:
+        msg = (
+            "base and tuned must hold the same languages with the same question"
+            f" count in each (base {dict(base)}, tuned {dict(tuned)})"
+        )
+        raise ValueError(msg)
+
+
+def _reading(found: Difference) -> str:
+    low, high = found.interval
+    if low > 0:
+        return "ahead, with the interval above zero"
+    if high < 0:
+        return "behind, with the interval below zero"
+    return "level within noise, with the interval spanning zero"
+
+
 def _spider_pair(
     first: list[Prediction], second: list[Prediction]
 ) -> tuple[list[Prediction], list[Prediction]]:
@@ -136,6 +160,7 @@ def _training_sentence(inputs: Inputs) -> str:
 
 def results_section(inputs: Inputs) -> list[str]:
     """Return the README text from Results to the end of Models and data."""
+    _check_complete(inputs)
     found = compare(*_spider_pair(inputs.base, inputs.tuned))
     by_language = {d.language: d for d in found}
     languages = order(list(by_language), inputs.machine_made)
@@ -203,7 +228,7 @@ def _previous_text(inputs: Inputs) -> list[str]:
             f"Against the first release of {NAME}, the new model scores"
             f" {percent(both.second_accuracy)} against {percent(both.first_accuracy)}"
             f" pooled over the human-checked languages, {_change(both)} points,"
-            " on the questions both were scored on."
+            f" on the questions both were scored on: {_reading(both)}."
         ),
         "",
     ]
@@ -213,11 +238,13 @@ def _bird_text(inputs: Inputs) -> list[str]:
     if not inputs.bird:
         return []
     scores = {label: _bird_rows(rows) for label, rows in inputs.bird}
-    parts = [f"{label} {percent(_accuracy(rows))}" for label, rows in scores.items()]
+    greedy = {k: v for k, v in scores.items() if not _is_vote(k)}
+    parts = [f"{label} {percent(_accuracy(rows))}" for label, rows in greedy.items()]
+    counted = greedy or scores
     return [
         (
-            f"On BIRD dev ({len(next(iter(scores.values()))):,} English questions):"
-            f" {join_names(parts)}.{_caveat(inputs)}"
+            f"On BIRD dev ({len(next(iter(counted.values()))):,} English questions):"
+            f" {join_names(parts)}.{_vote_text(inputs)}{_caveat(inputs)}"
         ),
         "",
     ]
@@ -225,6 +252,7 @@ def _bird_text(inputs: Inputs) -> list[str]:
 
 def submission(inputs: Inputs) -> list[str]:
     """Return the submission draft: title, idea description and links."""
+    _check_complete(inputs)
     found = compare(*_spider_pair(inputs.base, inputs.tuned))
     human = _pooled_human(inputs, inputs.base, inputs.tuned)
     gains = [d.difference for d in found]
@@ -284,24 +312,45 @@ def _previous_sentence(inputs: Inputs) -> str:
     both = _pooled_human(inputs, old, new)
     return (
         f" Our first release scores {percent(both.first_accuracy)} on the same"
-        f" questions, so the retrained model is {_change(both)} points ahead."
+        f" questions, so the retrained model is {_change(both)} points:"
+        f" {_reading(both)}."
     )
 
 
 def _bird_sentence(inputs: Inputs) -> str:
     if not inputs.bird:
         return ""
-    scores = {label: _accuracy(_bird_rows(rows)) for label, rows in inputs.bird}
+    scores = {
+        label: _accuracy(_bird_rows(rows))
+        for label, rows in inputs.bird
+        if not _is_vote(label)
+    }
     return (
         " On BIRD dev, "
         + join_names([f"{k} scores {percent(v)}" for k, v in scores.items()])
         + "."
+        + _vote_text(inputs)
         + _caveat(inputs)
     )
 
 
+def _vote_text(inputs: Inputs) -> str:
+    votes = [
+        f"{label} {percent(_accuracy(_bird_rows(rows)))}"
+        for label, rows in inputs.bird
+        if _is_vote(label)
+    ]
+    if not votes:
+        return ""
+    return f" Voting scores, reported apart from the greedy ones: {join_names(votes)}."
+
+
 def _caveat(inputs: Inputs) -> str:
-    own = {label: _accuracy(_bird_rows(rows)) for label, rows in inputs.bird}
+    own = {
+        label: _accuracy(_bird_rows(rows))
+        for label, rows in inputs.bird
+        if not _is_vote(label)
+    }
     if "OmniSQL-7B" not in own or NAME not in own:
         return ""
     return (
@@ -310,8 +359,6 @@ def _caveat(inputs: Inputs) -> str:
         f" The OmniSQL authors report {OMNISQL_PAPER_BIRD} for OmniSQL-7B on BIRD dev"
         f" with their own prompt and pipeline ({OMNISQL_PAPER}, Table 4),"
         " so this is not a general comparison."
-        " Published small models that score higher on BIRD dev add reinforcement"
-        " learning, voting, repair or agent steps, which this model does not."
     )
 
 

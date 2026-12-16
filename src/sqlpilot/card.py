@@ -720,8 +720,8 @@ def _push(slug: str, *flags: str) -> str:
     return " ".join([f"uv run pilot-kaggle push --user {USER} --slug {slug}", *flags])
 
 
-def _version_flag(options: CardOptions) -> list[str]:
-    return [f"--prompt-version {options.prompt_version}"]
+def _version_flag(options: CardOptions, version: str = "") -> list[str]:
+    return [f"--prompt-version {version or options.prompt_version}"]
 
 
 def _other_slug(label: str) -> str:
@@ -745,7 +745,7 @@ def _other_commands(options: CardOptions) -> list[str]:
                 f"--languages {','.join(covered)}",
                 f"--limit {max(each.values())}",
                 *extras,
-                *_version_flag(options),
+                *_version_flag(options, options.other_prompt_version),
             ),
             f"uv run pilot-kaggle pull --user {USER} --slug {slug} --out out",
         ]
