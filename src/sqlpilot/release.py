@@ -43,8 +43,8 @@ INTRO = (
     " question in one language. The `question_en` column holds the English original."
 )
 METHOD = (
-    "A stratified sample of Spider train questions was translated by an outside"
-    " translation service. A value in the gold SQL (a quoted string or a number of"
+    "A stratified sample of Spider train questions was translated by"
+    " Adaption's Adaptive Data. A value in the gold SQL (a quoted string or a number of"
     " more than one letter or digit) that the question holds exactly once as a whole"
     " word was replaced by a placeholder before translation and put back afterwards."
     " Other values stayed in the text. A translation was dropped when it had no"
@@ -89,7 +89,7 @@ def _same(first: str, second: str) -> bool:
     return " ".join(first.casefold().split()) == " ".join(second.casefold().split())
 
 
-def _size_category(count: int) -> str:
+def size_category(count: int) -> str:
     return next((name for limit, name in SIZE_CATEGORIES if count < limit), "n>1M")
 
 
@@ -168,22 +168,24 @@ def _table(title: str, counts: tuple[Counter[str], Counter[str]]) -> list[str]:
     return lines
 
 
-def _card(out: Path, dev_languages: list[str]) -> str:
+SOURCE_IDS = ("xlangai/spider",)
+
+
+def sections(
+    out: Path, dev_languages: list[str]
+) -> tuple[list[str], list[str], list[str], int]:
+    """Return the config lines, body lines, languages and train rows so far."""
     train = _counts(out / TRAIN_FILE)
     languages = sorted(
         {*train[0], *dev_languages}, key=lambda lang: (lang != "en", lang)
     )
-    configs = [
+    configs: list[str] = [
         "- config_name: default",
         "  data_files:",
         "  - split: train",
         f"    path: {TRAIN_FILE}",
     ]
-    body = [
-        "# Multilingual Spider text-to-SQL",
-        "",
-        INTRO.format(others=len(train[0]) - 1),
-        "",
+    body: list[str] = [
         "## How it was made",
         "",
         METHOD,
@@ -207,7 +209,18 @@ def _card(out: Path, dev_languages: list[str]) -> str:
             *_table(f"Dev {DEV_NAMES[language]}", _counts(out / path)),
             "",
         ]
-    body += [
+    return configs, body, languages, sum(train[0].values())
+
+
+def _card(out: Path, dev_languages: list[str]) -> str:
+    configs, body, languages, rows = sections(out, dev_languages)
+    others = len(_counts(out / TRAIN_FILE)[0]) - 1
+    body = [
+        "# Multilingual Spider text-to-SQL",
+        "",
+        INTRO.format(others=others),
+        "",
+        *body,
         "## Databases",
         "",
         "The SQLite databases are not included. Get them from the Spider release.",
@@ -233,14 +246,14 @@ def _card(out: Path, dev_languages: list[str]) -> str:
         "multilinguality:",
         "- multilingual",
         "source_datasets:",
-        "- xlangai/spider",
+        *(f"- {x}" for x in SOURCE_IDS),
         "language:",
         *(f"- {language}" for language in languages),
         "task_categories:",
         "- table-question-answering",
         "- text-generation",
         "size_categories:",
-        f"- {_size_category(sum(train[0].values()))}",
+        f"- {size_category(rows)}",
         "configs:",
         *configs,
         "---",

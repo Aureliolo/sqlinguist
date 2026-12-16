@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sqlpilot.demo import Options, build, main
+from sqlpilot.demo import Options, build, main, space_readme
 from sqlpilot.summary import compare
 
 if TYPE_CHECKING:
@@ -492,7 +492,9 @@ def test_the_terms_name_the_gold_and_the_question_source_of_each_language() -> N
     page = build(base, tuned, ["q"], {}, Options(("it",)))
     assert "Gold: the reference SQL from Spider." in page
     assert "Base: Qwen3.5-4B before tuning. Tuned: SQLinguist-4B." in page
-    assert " MultiSpider (human post-edited) for German." in page
+    assert " MultiSpider (human post-edited, CC BY-SA 4.0) for German." in page
+    assert "Questions and gold SQL are from Spider (Yu et al., 2018)" in page
+    assert "MultiSpider (Dou et al., 2023), CC BY-SA 4.0." in page
     assert (
         " spider-pt (machine translation plus manual revision) for Portuguese." in page
     )
@@ -641,10 +643,58 @@ def test_machine_translated_languages_have_their_own_colour() -> None:
     assert "machine" not in plain
 
 
+STYLE_WRONG = "SELECT T1.name_ FROM singer_ AS T1"
+MEANING_WRONG = "SELECT age_ FROM concert_"
+GOLD = "SELECT name_ FROM singer_"
+
+
+def _fixes(styles: int, meanings: int) -> tuple[list[Prediction], list[Prediction]]:
+    base: list[Prediction] = []
+    tuned: list[Prediction] = []
+    for i in range(styles + meanings):
+        gold = GOLD.replace("_", str(i))
+        template = STYLE_WRONG if i < styles else MEANING_WRONG
+        base.append({
+            "id": i, "language": "en", "prediction": template.replace("_", str(i)),
+            "gold": gold, "correct": False, "seconds": 1.0,
+        })  # fmt: skip
+        tuned.append({
+            "id": i, "language": "en", "prediction": gold, "gold": gold,
+            "correct": True, "seconds": 1.0,
+        })  # fmt: skip
+    return base, tuned
+
+
+def test_fixes_that_change_the_meaning_come_before_style_only_fixes() -> None:
+    page = build(*_fixes(3, 3), QUESTIONS, {}, Options())
+    en = view(page, "en")
+    tag = '<span class="tag">style difference only</span>'
+    assert en.count(tag) == 3
+    assert en.rindex("age5") < en.index(tag)
+    assert 'class="ex style"' in en
+
+
+def test_a_style_only_fix_fills_the_sample_only_after_the_meaning_fixes() -> None:
+    en = view(build(*_fixes(5, 1), QUESTIONS, {}, Options()), "en")
+    assert en.count('class="ex') == 6
+    assert en.index("age5") < en.index('<span class="tag">style difference only')
+
+
+def test_the_space_readme_names_the_page_and_its_licence() -> None:
+    base, tuned = fixtures()
+    text = space_readme(Options(("it",)), compare(base, tuned))
+    assert text.startswith("---\ntitle: SQLinguist-4B examples\nsdk: static\n")
+    assert "# SQLinguist-4B examples" in text
+    assert "Nothing runs when you open it" in text
+    assert "CC BY-SA 4.0" in text
+    assert "2 languages" in text
+
+
 def test_a_legend_says_what_the_highlight_marks() -> None:
     en = view(build(*fixtures(), QUESTIONS, {}, Options()), "en")
     assert "where a query differs from gold" in en
-    assert "harmless differences such as aliases" in en
+    assert "style difference only" in en
+    assert "wrong in meaning come first" in en
 
 
 def test_the_tabs_wrap_instead_of_scrolling() -> None:

@@ -1,6 +1,6 @@
-"""Command line for the training data build: filter, select, job, join, export, release.
+"""Command line for the training data build.
 
-Usage: sqlpilot-data filter|select|job|join|export|release|build --help
+Usage: sqlpilot-data filter|select|job|join|export|release|release-v2|build --help
 Every path is an argument. Nothing here calls the network.
 """
 
@@ -34,6 +34,7 @@ from sqlpilot.translation import (
     join_translations,
     write_job,
 )
+from sqlpilot.v2release import write_v2
 
 
 def _report(counts: dict[str, object]) -> None:
@@ -114,6 +115,14 @@ def _parser() -> argparse.ArgumentParser:
     _ = exporting.add_argument("--joined", type=Path, required=True)
     _ = exporting.add_argument("--out-dir", type=Path, required=True)
     _ = exporting.add_argument("--holdout-dbs", type=int, default=0)
+
+    second = commands.add_parser(
+        "release-v2",
+        help="write the dataset folder with the v2 config the model was trained on",
+    )
+    _ = second.add_argument("--live", type=Path, required=True)
+    _ = second.add_argument("--training", type=Path, required=True)
+    _ = second.add_argument("--out", type=Path, required=True)
 
     releasing = commands.add_parser(
         "release", help="write the Hugging Face dataset folder and its card"
@@ -214,6 +223,9 @@ def _bird_command(args: argparse.Namespace) -> None:
 
 
 def _build(args: argparse.Namespace) -> None:
+    if args.command == "release-v2":
+        write_v2(args.live, args.training, args.out)
+        return
     fields = {key: value for key, value in vars(args).items() if key != "command"}
     for line in build(Options(**fields)).lines():
         print(line)  # ruff: ignore[print] - the command's output
@@ -271,7 +283,7 @@ def main(argv: list[str] | None = None) -> None:
                 dict(args.dev_extra),
                 args.out,
             )
-        case "build":
+        case "build" | "release-v2":
             _build(args)
         case _:
             export_train(

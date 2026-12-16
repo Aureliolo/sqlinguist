@@ -12,11 +12,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlpilot.card import join_names, language_name, plain_name
+from sqlpilot.adaption import Stage, load_stages, section, sentence
+from sqlpilot.card import (
+    SELECTION_NOTE,
+    bird_footnote,
+    bird_lead,
+    gap_points,
+    gap_reading,
+    language_name,
+    plain_name,
+)
 from sqlpilot.summary import (
     Difference,
     Prediction,
     compare,
+    join_names,
     load,
     order,
     percent,
@@ -41,8 +51,6 @@ LINKS = (
     ("Code repository", "https://github.com/Aureliolo/sqlinguist"),
     ("Demo page", "https://huggingface.co/spaces/Aureliolo/sqlinguist-demo"),
 )
-OMNISQL_PAPER = "https://arxiv.org/abs/2503.02240"
-OMNISQL_PAPER_BIRD = "63.9%"
 SOURCE_NAMES = {"spider": "Spider", "bird": "BIRD", "synsql": "SynSQL-2.5M"}
 
 
@@ -55,7 +63,8 @@ class Inputs:
     machine_made: tuple[str, ...]
     training: dict[str, Any]
     manifest: list[dict[str, Any]]
-    expected_languages: int = 10
+    expected_languages: int | None = None
+    stages: tuple[Stage, ...] = ()
 
 
 def _label(language: str, machine_made: tuple[str, ...]) -> str:
@@ -94,7 +103,7 @@ def _is_vote(label: str) -> bool:
 def _check_complete(inputs: Inputs) -> None:
     base = Counter(p["language"] for p in inputs.base if p["language"] != BIRD)
     tuned = Counter(p["language"] for p in inputs.tuned if p["language"] != BIRD)
-    if len(tuned) != inputs.expected_languages:
+    if inputs.expected_languages not in {None, len(tuned)}:
         msg = (
             f"the title and note name {inputs.expected_languages} languages but the"
             f" scores hold {len(tuned)}: {sorted(tuned)}"
@@ -173,14 +182,19 @@ def results_section(inputs: Inputs) -> list[str]:
     languages = order(list(by_language), inputs.machine_made)
     human = _pooled_human(inputs, inputs.base, inputs.tuned)
     questions = max(d.questions for d in found)
+    gaps = gap_points(by_language)
     rows = [
-        "| Language | Qwen3.5-4B | SQLinguist-4B | Change |",
-        "| --- | --- | --- | --- |",
+        (
+            "| Language | Qwen3.5-4B | SQLinguist-4B | Change |"
+            " Gap to English, base / tuned |"
+        ),
+        "| --- | --- | --- | --- | --- |",
         _row(
             "All human-checked languages",
             percent(human.first_accuracy),
             percent(human.second_accuracy),
             signed(human.difference),
+            "-",
         ),
         *(
             _row(
@@ -188,6 +202,7 @@ def results_section(inputs: Inputs) -> list[str]:
                 percent(by_language[x].first_accuracy),
                 percent(by_language[x].second_accuracy),
                 signed(by_language[x].difference),
+                f"{gaps[x][0]:+.1f} / {gaps[x][1]:+.1f}" if x in gaps else "-",
             )
             for x in languages
         ),
@@ -196,9 +211,13 @@ def results_section(inputs: Inputs) -> list[str]:
         "## Results",
         "",
         (
-            f"Execution accuracy on Spider dev, {questions:,} questions per language."
-            " Both models got prompt version v2 in one user turn. Change is in points."
+            f"Execution accuracy on Spider dev in {len(found)} languages,"
+            f" {questions:,} questions per language. Both models got prompt version v2"
+            " in one user turn. Change and gap are in points."
         ),
+        "",
+        *([gap_reading(gaps), ""] if gaps else []),
+        SELECTION_NOTE,
         "",
         *rows,
         "",
@@ -214,6 +233,7 @@ def results_section(inputs: Inputs) -> list[str]:
     ]
     lines += _previous_text(inputs)
     lines += _bird_text(inputs)
+    lines += section(list(inputs.stages), inputs.training)
     lines += [
         "## Models and data",
         "",
@@ -244,17 +264,20 @@ def _previous_text(inputs: Inputs) -> list[str]:
 def _bird_text(inputs: Inputs) -> list[str]:
     if not inputs.bird:
         return []
-    scores = {label: _bird_rows(rows) for label, rows in inputs.bird}
-    greedy = {k: v for k, v in scores.items() if not _is_vote(k)}
-    parts = [f"{label} {percent(_accuracy(rows))}" for label, rows in greedy.items()]
-    counted = greedy or scores
-    return [
-        (
-            f"On BIRD dev ({len(next(iter(counted.values()))):,} English questions):"
-            f" {join_names(parts)}.{_vote_text(inputs)}{_caveat(inputs)}"
-        ),
-        "",
-    ]
+    return [f"{_bird_paragraph(inputs)}", ""]
+
+
+def _bird_paragraph(inputs: Inputs) -> str:
+    greedy = [(k, v) for k, v in inputs.bird if not _is_vote(k)]
+    lead = bird_lead(greedy)
+    if not lead:
+        scores = [
+            f"{label} {percent(_accuracy(_bird_rows(rows)))}" for label, rows in greedy
+        ]
+        lead = f"On BIRD dev: {join_names(scores)}."
+    return " ".join(
+        x for x in (lead, _vote_text(inputs).strip(), bird_footnote(greedy)) if x
+    )
 
 
 def submission(inputs: Inputs) -> list[str]:
@@ -266,6 +289,7 @@ def submission(inputs: Inputs) -> list[str]:
     wins = all(d.interval[0] > 0 for d in found)
     training = inputs.training
     names = join_names([language_name(d.language, script=False) for d in found])
+    gap_text = gap_reading(gap_points({d.language: d for d in found}))
     above = ", every interval above zero" if wins else ""
     spread = (
         f"the change runs from {signed(min(gains))} to {signed(max(gains))} points"
@@ -275,19 +299,19 @@ def submission(inputs: Inputs) -> list[str]:
         "# Submission draft",
         "",
         "## Title",
-        f"{NAME}: text-to-SQL in ten languages",
+        f"{NAME}: text-to-SQL in {len(found)} languages",
         "",
         "## Idea description",
         (
             "Most people who could ask a database a question do not write SQL, and"
             " many of them do not ask in English. Small open models write good SQL"
-            " from English questions but lose accuracy in other languages."
-            f" {NAME} closes that gap for a model small enough to run on one"
-            " consumer GPU."
+            f" from English questions but lose accuracy in other languages. {NAME}"
+            f" is Qwen3.5-4B tuned on questions in {len(found)} languages."
         ),
         "",
         (
-            f"{_training_sentence(inputs)} AutoScientist then fine-tuned Qwen3.5-4B on"
+            f"{_training_sentence(inputs)}{_adaption_sentence(inputs)} AutoScientist"
+            " then fine-tuned Qwen3.5-4B on"
             f" it with a LoRA adapter (rank {training['rank']},"
             f" alpha {training['alpha']}, {training['epochs']} epoch,"
             f" learning rate {training['learning_rate']:g})."
@@ -297,11 +321,13 @@ def submission(inputs: Inputs) -> list[str]:
             "We score by execution accuracy: a predicted query counts as right when it"
             " returns the same result as the gold query. The test sets are Spider dev"
             f" in {names}."
-            " Training and test use different databases, which we checked."
+            " Training and test use different databases, which we checked by database"
+            f" name. {SELECTION_NOTE}"
         ),
         "",
         (
             f"Results, base to tuned, with paired bootstrap 95% intervals: {spread}."
+            f"{' ' + gap_text if gap_text else ''}"
             f" Pooled over the human-checked languages, accuracy rises from"
             f" {percent(human.first_accuracy)} to {percent(human.second_accuracy)}."
             f"{_previous_sentence(inputs)}{_bird_sentence(inputs)}"
@@ -310,6 +336,11 @@ def submission(inputs: Inputs) -> list[str]:
         "## Links",
         *(f"- {label}: {url}" for label, url in LINKS),
     ]
+
+
+def _adaption_sentence(inputs: Inputs) -> str:
+    text = sentence(list(inputs.stages))
+    return f" {text}" if text else ""
 
 
 def _previous_sentence(inputs: Inputs) -> str:
@@ -325,20 +356,7 @@ def _previous_sentence(inputs: Inputs) -> str:
 
 
 def _bird_sentence(inputs: Inputs) -> str:
-    if not inputs.bird:
-        return ""
-    scores = {
-        label: _accuracy(_bird_rows(rows))
-        for label, rows in inputs.bird
-        if not _is_vote(label)
-    }
-    return (
-        " On BIRD dev, "
-        + join_names([f"{k} scores {percent(v)}" for k, v in scores.items()])
-        + "."
-        + _vote_text(inputs)
-        + _caveat(inputs)
-    )
+    return f" {_bird_paragraph(inputs)}" if inputs.bird else ""
 
 
 def _vote_text(inputs: Inputs) -> str:
@@ -350,23 +368,6 @@ def _vote_text(inputs: Inputs) -> str:
     if not votes:
         return ""
     return f" Voting scores, reported apart from the greedy ones: {join_names(votes)}."
-
-
-def _caveat(inputs: Inputs) -> str:
-    own = {
-        label: _accuracy(_bird_rows(rows))
-        for label, rows in inputs.bird
-        if not _is_vote(label)
-    }
-    if "OmniSQL-7B" not in own or NAME not in own:
-        return ""
-    return (
-        f" In our harness, with the same scorer and greedy decoding, {NAME} scored"
-        f" {percent(own[NAME])} against {percent(own['OmniSQL-7B'])} for OmniSQL-7B."
-        f" The OmniSQL authors report {OMNISQL_PAPER_BIRD} for OmniSQL-7B on BIRD dev"
-        f" with their own prompt and pipeline ({OMNISQL_PAPER}, Table 4),"
-        " so this is not a general comparison."
-    )
 
 
 def _labelled(values: list[str]) -> tuple[tuple[str, list[Prediction]], ...]:
@@ -392,7 +393,11 @@ def main(argv: list[str] | None = None) -> None:
     _ = parser.add_argument("--previous", type=Path)
     _ = parser.add_argument("--bird", action="append", default=[], metavar="LABEL=PATH")
     _ = parser.add_argument("--machine-made", default="it,hi")
-    _ = parser.add_argument("--languages", type=int, default=10)
+    _ = parser.add_argument(
+        "--languages",
+        type=int,
+        help="fail unless the scores hold exactly this many languages",
+    )
     _ = parser.add_argument("--training", type=Path, required=True)
     _ = parser.add_argument("--readme", type=Path, required=True)
     _ = parser.add_argument("--submission", type=Path, required=True)
@@ -414,6 +419,7 @@ def main(argv: list[str] | None = None) -> None:
         training,
         manifest,
         args.languages,
+        tuple(load_stages(training, args.training.parent)),
     )
     readme = args.readme.read_text(encoding="utf-8")
     _ = args.readme.write_text(

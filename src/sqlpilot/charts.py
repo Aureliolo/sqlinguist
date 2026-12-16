@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 # Okabe-Ito, safe for the common kinds of colour blindness.
 TUNED_COLOUR = "#D55E00"
-LEVEL_COLOURS = ("#009E73", "#F0E442", "#E69F00", "#CC79A7")
+LEVEL_COLOURS = ("#009E73", "#0072B2", "#E69F00", "#CC79A7")
 MACHINE_HATCH = "//"
 GAP = 1.0
 GROUP_WIDTH = 0.8

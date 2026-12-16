@@ -330,6 +330,10 @@ def order(languages: Sequence[str], machine_made: Sequence[str]) -> list[str]:
     ]
 
 
+def join_names(names: Sequence[str]) -> str:
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
 def percent(value: float) -> str:
     return f"{100 * value:.1f}%"
 

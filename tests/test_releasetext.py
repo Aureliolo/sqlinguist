@@ -47,7 +47,7 @@ def _inputs(*, previous: bool = False, bird: bool = False) -> Inputs:
         [*_rows("en", 2), *_rows("it", 2)],
         [*_rows("en", 3), *_rows("it", 3)] if previous else [],
         (
-            ("Base", _rows("bird", 4, 40)),
+            ("Qwen3.5-4B", _rows("bird", 4, 40)),
             (NAME, _rows("bird", 2, 40)),
             ("OmniSQL-7B", _rows("bird", 4, 40)),
         )
@@ -79,12 +79,13 @@ def test_the_first_release_and_bird_paragraphs_appear_only_when_given() -> None:
     assert (
         "Against the first release of SQLinguist-4B, the new model scores 50.0%" in text
     )
-    assert "On BIRD dev (40 English questions): Base 25.0%" in text
-    assert "SQLinguist-4B scored 50.0% against 25.0% for OmniSQL-7B" in text
-    assert "report 63.9% for OmniSQL-7B on BIRD dev with their own prompt" in text
-    assert "https://arxiv.org/abs/2503.02240" in text
-    assert "reinforcement learning" not in text
-    assert "report 63.9%" not in "\n".join(results_section(_inputs(previous=True)))
+    assert text.count("On BIRD dev") == 1
+    assert "On BIRD dev (40 English questions), Qwen3.5-4B scores 25.0%" in text
+    assert "a change of +25.0 points with a paired 95% interval of [" in text
+    assert "a supervised fine-tune nearly twice this size, reports 63.9%" in text
+    assert "(https://arxiv.org/abs/2503.02240, Table 4)" in text
+    assert "OmniSQL-7B scored 25.0% and SQLinguist-4B scored 50.0%" in text
+    assert "reports 63.9%" not in "\n".join(results_section(_inputs(previous=True)))
 
 
 def test_the_submission_gives_the_pooled_and_the_range_from_the_rows() -> None:
@@ -95,9 +96,46 @@ def test_the_submission_gives_the_pooled_and_the_range_from_the_rows() -> None:
         in text
     )
     assert "rises from 25.0% to 50.0%" in text
-    assert "On BIRD dev, Base scores 25.0%" in text
+    assert text.count("On BIRD dev") == 1
+    assert "Qwen3.5-4B scores 25.0% and SQLinguist-4B scores 50.0%" in text
     assert "so this is not a general comparison" in text
     assert "Our first release scores 34.0%" in text
+
+
+def test_the_table_gains_a_gap_column_and_a_sentence_worded_from_the_numbers() -> None:
+    inputs = _inputs()
+    inputs.base[:] = [*_rows("en", 4), *_rows("it", 5)]
+    inputs.tuned[:] = [*_rows("en", 2), *_rows("it", 2)]
+    text = "\n".join(results_section(inputs))
+    assert "| Gap to English, base / tuned |" in text
+    assert "| -5.0 / +0.0 |" in text
+    assert "the gap to English is -5.0 points for Qwen3.5-4B and +0.0 points" in text
+    assert "so it narrowed by 5.0 points" in text
+    same = "\n".join(results_section(_inputs()))
+    assert "so it did not change" in same
+    assert "closes that gap" not in "\n".join(submission(inputs))
+
+
+def test_a_widening_gap_is_said_to_widen() -> None:
+    inputs = _inputs()
+    inputs.base[:] = [*_rows("en", 4), *_rows("it", 4)]
+    inputs.tuned[:] = [*_rows("en", 2), *_rows("it", 5)]
+    assert "so it widened by" in "\n".join(results_section(inputs))
+
+
+def test_the_title_counts_the_scored_languages_and_the_text_makes_no_speed_claim() -> (
+    None
+):
+    text = "\n".join(submission(_inputs(previous=True, bird=True)))
+    assert "SQLinguist-4B: text-to-SQL in 2 languages" in text
+    assert "ten languages" not in text
+    assert "closes that gap" not in text
+    for banned in ("seconds", "faster", "consumer GPU", "reinforcement learning"):
+        assert banned not in text
+        assert banned not in "\n".join(results_section(_inputs(bird=True)))
+    assert "chosen by their scores on Spider dev" in text
+    assert "BIRD dev was not used for any choice" in text
+    assert "checked by database name" in text
 
 
 def test_partial_base_scores_are_refused() -> None:
@@ -140,7 +178,7 @@ def test_a_voting_row_is_reported_apart_and_the_caveat_speaks_of_greedy_only() -
     for text in ("\n".join(results_section(inputs)), "\n".join(submission(inputs))):
         assert "Voting scores, reported apart from the greedy ones" in text
         assert f"{label} 100.0%" in text
-        assert "SQLinguist-4B scored 50.0% against 25.0% for OmniSQL-7B" in text
+        assert "OmniSQL-7B scored 25.0% and SQLinguist-4B scored 50.0%" in text
         greedy = text.split("Voting scores")[0]
         assert "majority vote" not in greedy
 

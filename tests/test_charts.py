@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from sqlpilot.charts import (
+    LEVEL_COLOURS,
     MACHINE_HATCH,
     accuracy_chart,
     hardness_chart,
@@ -108,6 +109,11 @@ def test_the_hardness_chart_has_a_bar_per_language_and_level() -> None:
     assert (min(heights(figure)), max(heights(figure))) == (0, 100)
     swapped = hardness_chart(rows(2), rows(4), LABELS, ("it",))
     assert (min(heights(swapped)), max(heights(swapped))) == (-100, 0)
+
+
+def test_no_hardness_colour_is_a_pale_yellow() -> None:
+    assert "#F0E442" not in LEVEL_COLOURS
+    assert len(set(LEVEL_COLOURS)) == 4
 
 
 def test_the_hardness_whiskers_span_the_interval_around_each_bar() -> None:

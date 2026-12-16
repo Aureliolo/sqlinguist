@@ -3,10 +3,10 @@
 Usage: pilot-demo BASE_JSONL TUNED_JSONL --dev-json DEV_EN --out DIR
        [--data DIR] [--extra LANG=PATH] [--machine-made it,hi]
        [--base-name NAME] [--tuned-name NAME] [--model-url URL] [--code-url URL]
-       [--dataset-url URL] [--notebook-url URL]
-Writes DIR/index.html. Each view shows its language's questions, read like pilot.py
-reads them (under --data, or from --extra LANG=PATH), matched by id. An id missing
-there shows the English text, marked.
+       [--dataset-url URL] [--notebook-url URL] [--space-readme PATH]
+Writes DIR/index.html, and with --space-readme the README of its Space. Each view
+shows its language's questions, read like pilot.py reads them (under --data, or from
+--extra LANG=PATH), matched by id. An id missing there shows the English text, marked.
 """
 
 import argparse
@@ -37,7 +37,8 @@ FAILURES = 2
 GLITCH = re.compile(r"\w[\"`]\w")
 SOURCES = {
     **dict.fromkeys(
-        ("de", "es", "fr", "ja", "zh", "vi"), "MultiSpider (human post-edited)"
+        ("de", "es", "fr", "ja", "zh", "vi"),
+        "MultiSpider (human post-edited, CC BY-SA 4.0)",
     ),
     "pt": "spider-pt (machine translation plus manual revision)",
 }
@@ -49,19 +50,39 @@ PLATFORM = (
     "The training questions were translated with Adaption's Adaptive Data. The LoRA"
     " was trained with Adaption's AutoScientist."
 )
+STYLE_TAG = "style difference only"
 SAMPLING = (
     "The examples are a seeded random sample, fixed and broken questions in about"
-    " their real ratio. Highlighted words are where a query differs from gold."
-    " That includes harmless differences such as aliases."
+    " their real ratio. Fixes where the base query was wrong in meaning come first."
+    f" A fix tagged {STYLE_TAG} has the same words as gold apart from aliases, case,"
+    " quotes and table prefixes, so the base was marked wrong by the check and not"
+    " by its meaning. Highlighted words are where a query differs from gold."
 )
+STYLE_NOISE = re.compile(r"\bas\s+\w+|\b\w+\.|[\"`'\[\]();,]", re.IGNORECASE)
+
+
+def _style_only(query: str, gold: str) -> bool:
+    """Say whether two queries hold the same words once aliases and quoting are gone."""
+
+    def words(text: str) -> list[str]:
+        return sorted(STYLE_NOISE.sub(" ", text.lower()).split())
+
+    return words(query) == words(gold)
+
+
 INTRO = (
     "{tuned} is {base} tuned to write SQL from questions in {count}, scored by"
     " running its SQL on the Spider databases."
+)
+CREDIT = (
+    "Questions and gold SQL are from Spider (Yu et al., 2018) and MultiSpider"
+    " (Dou et al., 2023), CC BY-SA 4.0."
 )
 TERMS = (
     "Base: {base} before tuning. Tuned: {tuned}. Gold: the reference SQL from"
     " Spider. A query counts as right when it returns the same rows as gold."
     " Questions in the other languages are translations of the Spider dev questions."
+    f" {CREDIT}"
     " Execution accuracy compares the result of a query with the result of Spider's"
     " gold query, so a reasonable query can count as wrong and a lucky one as right."
 )
@@ -151,6 +172,7 @@ body:has(.view:not(#overview):target) nav a[href="#overview"] {
 mark { background: #fff0a8; color: inherit; border-radius: 2px; }
 .tag { display: block; font-weight: 700; color: var(--bad); }
 .broke .tag { color: var(--warn); }
+.style .tag { color: var(--muted); }
 @media (max-width: 900px) {
   .grid { grid-template-columns: 1fr; }
   .row { grid-template-columns: 1fr 1fr; }
@@ -339,7 +361,7 @@ def _line(label: str, value: str, gold: str | None = None) -> str:
 def _example(
     question: str, gold: str, base: str, tuned: str, tags: Sequence[str]
 ) -> str:
-    kind = {"both wrong": " fail", "tuned broke it": " broke"}.get(
+    kind = {"both wrong": " fail", "tuned broke it": " broke", STYLE_TAG: " style"}.get(
         tags[0] if tags else "", ""
     )
     tag = "".join(f'<span class="tag">{t}</span>' for t in tags)
@@ -355,6 +377,13 @@ def _lost(fixed: int, broken: int) -> int:
     """How many of the sample are broken questions: the real share, at least one."""
     share = round(SAMPLE * broken / max(1, fixed + broken))
     return min(max(share, 1), SAMPLE - 1) if broken else 0
+
+
+def _heading(language: str, options: Options) -> str:
+    return (
+        f"{_label(language, options.machine_made)}: a random sample of what tuning"
+        " fixed, broke and left wrong"
+    )
 
 
 def _view(
@@ -393,7 +422,7 @@ def _view(
             [*([tag] if tag else []), *(["English text"] * (i >= len(questions)))],
         )
 
-    def pick(ids: list[int], count: int, tag: str) -> str:
+    def pick(ids: list[int], count: int, tag: str) -> list[str]:
         cards: list[str] = []
         shuffled = rng.sample(ids, len(ids))
         for i in sorted(
@@ -406,30 +435,71 @@ def _view(
                 seen.update(keys)
                 taken.add(_norm(tuned[i]["gold"]))
                 cards.append(card(i, tag))
-        return "".join(cards)
+        return cards
 
     fixed = found(base_right=False, tuned_right=True)
     broken = found(base_right=True, tuned_right=False)
     both = found(base_right=False, tuned_right=False)
     lost = _lost(len(fixed), len(broken))
+    style = [i for i in fixed if _style_only(base[i]["prediction"], tuned[i]["gold"])]
+    first = pick([i for i in fixed if i not in style], SAMPLE - lost, "")
     cards = "".join([
-        pick(fixed, SAMPLE - lost, ""),
-        pick(broken, lost, "tuned broke it"),
-        pick(both, FAILURES, "both wrong"),
+        *first,
+        *pick(style, SAMPLE - lost - len(first), STYLE_TAG),
+        *pick(broken, lost, "tuned broke it"),
+        *pick(both, FAILURES, "both wrong"),
     ])
     counts = (
         f"Of {len(ids)} questions, tuning fixed {len(fixed)} (tuned right, base wrong)"
         f" and broke {len(broken)} (base right, tuned wrong). Both wrong: {len(both)}."
     )
-    heading = (
-        f"{_label(language, options.machine_made)}: a random sample of what tuning"
-        " fixed, broke and left wrong"
-    )
     return "".join([
-        f"<h2>{_text(heading)}</h2>",
+        f"<h2>{_text(_heading(language, options))}</h2>",
         f'<p class="counts">{counts}</p><p class="legend">{SAMPLING}</p>',
         f'<div class="grid">{cards}</div>',
     ])
+
+
+def space_readme(options: Options, languages: Sequence[Difference]) -> str:
+    """Return the README of the static Space that serves the page."""
+    count = f"{len(languages)} language{'' if len(languages) == 1 else 's'}"
+    return "\n".join([
+        "---",
+        f"title: {options.tuned_name} examples",
+        "sdk: static",
+        "app_file: index.html",
+        "pinned: false",
+        "---",
+        "",
+        f"# {options.tuned_name} examples",
+        "",
+        (
+            f"A static page of stored predictions from {options.tuned_name} and its"
+            f" base model, {options.base_name}, on Spider dev questions in {count}."
+            " Nothing runs when you open it. The model is not served here."
+        ),
+        "",
+        PLATFORM,
+        "",
+        *(f"- [{n}]({u})" for n, u in _links(options)),
+        "",
+        _sources_line(languages, options),
+        "",
+    ])
+
+
+def _links(options: Options) -> list[tuple[str, str]]:
+    found = (
+        ("Model", options.model_url),
+        ("Code", options.code_url),
+        ("Training dataset", options.dataset_url),
+    )
+    return [(name, url) for name, url in found if url is not None]
+
+
+def _sources_line(languages: Sequence[Difference], options: Options) -> str:
+    names = _sources([d.language for d in languages], options.machine_made).strip()
+    return f"{CREDIT} {names}"
 
 
 def _title(options: Options) -> str:
@@ -562,6 +632,7 @@ def main(argv: list[str] | None = None) -> None:
     _ = parser.add_argument("--code-url")
     _ = parser.add_argument("--dataset-url", help="the training dataset")
     _ = parser.add_argument("--notebook-url", help="a notebook that runs the model")
+    _ = parser.add_argument("--space-readme", type=Path, help="write the Space README")
     args = parser.parse_args(argv)
     if any("=" not in x for x in args.extra):
         parser.error("--extra needs LANG=PATH")
@@ -602,6 +673,20 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(str(error))
     args.out.mkdir(parents=True, exist_ok=True)
     _ = (args.out / "index.html").write_text(page, encoding="utf-8")
+    if args.space_readme:
+        options = Options(
+            machine_made=args.machine_made,
+            base_name=args.base_name,
+            tuned_name=args.tuned_name,
+            model_url=args.model_url,
+            code_url=args.code_url,
+            dataset_url=args.dataset_url,
+            notebook_url=args.notebook_url,
+            databases=[],
+        )
+        _ = args.space_readme.write_text(
+            space_readme(options, compare(base, tuned)), encoding="utf-8"
+        )
 
 
 if __name__ == "__main__":

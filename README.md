@@ -1,22 +1,49 @@
-# sqlpilot
+# SQLinguist
 
-SQLinguist-4B is Qwen3.5-4B fine-tuned to write SQL from questions in ten languages: English, German, Spanish, French, Japanese, Chinese, Vietnamese, Portuguese, Italian and Hindi. This repo is the harness around it. It builds the training data, runs the evaluation on Kaggle and turns the predictions into tables, charts, a demo page and a model card. Scoring is execution accuracy per language, with a paired bootstrap 95% interval. The dev questions come from MultiSpider (en, de, es, fr, ja, zh, vi), spider-pt (pt) and our own machine-translated Spider dev (it, hi).
+SQLinguist-4B is Qwen3.5-4B fine-tuned to write SQL from questions in several languages, including English, German and Hindi. This repo is the harness around it, and `sqlpilot` is the name of its Python package. It builds the training data, runs the evaluation on Kaggle and turns the predictions into tables, charts, a demo page and a model card. Scoring is execution accuracy per language, with a paired bootstrap 95% interval. The dev questions come from MultiSpider (en, de, es, fr, ja, zh, vi), spider-pt (pt) and our own machine-translated Spider dev (it, hi).
 
 ## Results
 
-Execution accuracy on Spider dev, 1,034 questions per language. Both models got prompt version v2 in one user turn. Change is in points.
+Execution accuracy on Spider dev in 6 languages, 1,034 questions per language. Both models got prompt version v2 in one user turn. Change and gap are in points.
 
-| Language | Qwen3.5-4B | SQLinguist-4B | Change |
-| --- | --- | --- | --- |
-| All human-checked languages | 74.7% | 82.5% | +7.8 |
-| English (en) | 76.5% | 84.0% | +7.5 |
-| German (de) | 72.9% | 81.0% | +8.1 |
+Averaged over German, French, Japanese, Chinese and Spanish, the gap to English is -6.6 points for Qwen3.5-4B and -5.4 points for SQLinguist-4B, so it narrowed by 1.2 points. The gap is a difference of two scores and has no interval of its own.
+
+Prompt version v2 and the v2 training data were chosen by their scores on Spider dev, so the Spider dev scores are not a sealed test. BIRD dev was not used for any choice.
+
+| Language | Qwen3.5-4B | SQLinguist-4B | Change | Gap to English, base / tuned |
+| --- | --- | --- | --- | --- |
+| All human-checked languages | 71.0% | 79.5% | +8.5 | - |
+| English (en) | 76.5% | 84.0% | +7.5 | - |
+| German (de) | 72.9% | 81.0% | +8.1 | -3.6 / -3.0 |
+| French (fr) | 72.5% | 80.5% | +7.9 | -4.0 / -3.6 |
+| Japanese (ja) | 64.1% | 73.5% | +9.4 | -12.4 / -10.5 |
+| Chinese (zh) | 69.2% | 79.1% | +9.9 | -7.3 / -4.9 |
+| Spanish (es) | 70.7% | 78.9% | +8.2 | -5.8 / -5.1 |
 
 Italian and Hindi questions were translated by machine and not checked by people, so they are reported apart. The Change column is computed from the question counts, so it can differ by 0.1 from the difference of the rounded percentages. The full breakdown, with intervals and per-hardness scores, is in the model card on Hugging Face.
 
-Against the first release of SQLinguist-4B, the new model scores 82.5% against 80.9% pooled over the human-checked languages, +1.6 [-0.2, +3.3] points, on the questions both were scored on.
+Against the first release of SQLinguist-4B, the new model scores 79.5% against 78.0% pooled over the human-checked languages, +1.5 [+0.0, +2.9] points, on the questions both were scored on: ahead, with the interval above zero.
 
-On BIRD dev (1,534 English questions): Qwen3.5-4B 50.4%, SQLinguist-4B v1 47.1%, SQLinguist-4B 60.2% and OmniSQL-7B 51.8%. In our harness, with the same scorer and greedy decoding, SQLinguist-4B scored 60.2% against 51.8% for OmniSQL-7B. The OmniSQL authors report 63.9% for OmniSQL-7B on BIRD dev with their own prompt and pipeline (https://arxiv.org/abs/2503.02240, Table 4), so this is not a general comparison.
+On BIRD dev (1,534 English questions), Qwen3.5-4B scores 50.4% and SQLinguist-4B scores 60.2%, a change of +9.8 points with a paired 95% interval of [+7.3, +12.3]. OmniSQL-7B, a supervised fine-tune nearly twice this size, reports 63.9% in its own pipeline (https://arxiv.org/abs/2503.02240, Table 4). In our harness, with our prompt, the same scorer and greedy decoding, OmniSQL-7B scored 51.8% and SQLinguist-4B scored 60.2%. OmniSQL-7B was built for its own prompt and pipeline, so this is not a general comparison.
+
+## How Adaption was used
+
+- Adaptive Data: 2,500 Spider and 1,200 BIRD questions were uploaded in raw processing mode for translation into 9 languages. A value in the gold SQL became a placeholder before the upload and was put back afterwards. 85 of 33,300 requested translations did not come back. Of the 33,215 that did, our checks dropped 184 (a lost or invented placeholder, text left unchanged, the wrong script or a lost SQL value) and kept 33,031.
+- AutoScientist: trained the LoRA adapter on Qwen3.5-4B with rank 16, alpha 32, epochs 1 and learning rate 0.0003, 781 steps on the final training file of 51,181 rows.
+
+| Language | Spider returned | Spider kept | BIRD returned | BIRD kept |
+| --- | --- | --- | --- | --- |
+| German (de) | 2,468 | 2,467 | 1,178 | 1,160 |
+| French (fr) | 2,500 | 2,497 | 1,200 | 1,179 |
+| Spanish (es) | 2,500 | 2,498 | 1,200 | 1,184 |
+| Japanese (ja) | 2,500 | 2,494 | 1,200 | 1,184 |
+| Chinese (zh) | 2,487 | 2,470 | 1,182 | 1,161 |
+| Vietnamese (vi) | 2,500 | 2,499 | 1,200 | 1,191 |
+| Italian (it) | 2,500 | 2,498 | 1,200 | 1,184 |
+| Portuguese (pt) | 2,500 | 2,497 | 1,200 | 1,186 |
+| Hindi (hi) | 2,500 | 2,495 | 1,200 | 1,187 |
+| All languages | 22,455 | 22,415 | 10,760 | 10,616 |
+
 ## Models and data
 
 - Hugging Face model: https://huggingface.co/Aureliolo/SQLinguist-4B
@@ -59,6 +86,7 @@ uv run sqlpilot-data job --rows picked.jsonl --out job.jsonl
 uv run sqlpilot-data join --rows picked.jsonl --translated translated.jsonl --out joined.jsonl
 uv run sqlpilot-data export --spider SPIDER_DIR --rows picked.jsonl --joined joined.jsonl --out-dir export
 uv run sqlpilot-data release --rows picked.jsonl --joined joined.jsonl --dev-en dev_en.json --dev-extra it=dev_it.json --dev-extra hi=dev_hi.json --out release
+uv run sqlpilot-data release-v2 --live release --training training.json --out release-v2
 ```
 
 - `filter` needs at least one `--test-set NAME=PATH`, and each name may be used once. It fails if a train database is in any test set. It drops rows whose gold SQL errors, returns no row, returns only NULL or runs over 5 seconds, and prints the counts.
@@ -67,6 +95,7 @@ uv run sqlpilot-data release --rows picked.jsonl --joined joined.jsonl --dev-en 
 - `join` reads the translation download as it is (`original_completion` is the row id, `target_language_code` the language, `original_prompt` the translation) and skips its `original` rows. It rebuilds the placeholders from the rows file and puts each value back as the English question wrote it. It drops a row that lost a placeholder or holds an unknown one, a row with a null prompt or language, and a row that is empty, unchanged or in the wrong script for ja, zh or hi. It also drops a row that loses a gold SQL literal or a code-like identifier from the English question. It prints a table with kept, missing and dropped rows per language.
 - `export` writes `train.jsonl` and an `audit-LANG.jsonl` of 100 rows per language. It also writes `train-raw.jsonl` for a raw prompt and completion upload. The prompt is the system text, a blank line, then the user message the eval builds. The completion is the gold SQL in a ```sql block. `--holdout-dbs N` moves the rows of N databases, chosen by a fixed seed, from both train files into `holdout-raw.jsonl`.
 - `release` writes `data/train.jsonl`, `data/dev_it.jsonl`, `data/dev_hi.jsonl` and a `README.md` dataset card for Hugging Face. Rows whose question is still English carry `english_fallback`. It stops when a dev database is also in the train rows or a `--dev-extra` code is not a known language, and it clears `release/data` before writing.
+- `release-v2` copies a `release` folder and adds a `v2` config with the rows the model was trained on (source, language, db_id, licence, prompt, completion). It writes a card with the sources, licences and rows per language. It stops if a row comes from formula_1 or has a licence without a known id.
 
 ### Train
 
@@ -175,6 +204,7 @@ Where this harness still differs from the benchmark:
 - Italian and Hindi dev questions are machine translated, so those scores are less certain than the human-made sets.
 - Training questions are machine translated, and a few may read oddly despite the checks.
 - Scores cover Spider-style questions over SQLite. Other dialects and larger schemas are untested.
+- Prompt version v2 and the v2 data were chosen by their Spider dev scores, so Spider dev is not a sealed test. BIRD dev was not used for any choice.
 - A short `--limit` rerun is a spot check. Its intervals are wide.
 
 ## Licence

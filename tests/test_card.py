@@ -10,7 +10,14 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from sqlpilot.card import CardOptions, ablation_reading, build_card, main, provenance
+from sqlpilot.card import (
+    DEMO_SCHEMA,
+    CardOptions,
+    ablation_reading,
+    build_card,
+    main,
+    provenance,
+)
 from sqlpilot.pilot import SYSTEM_PROMPT, SYSTEM_PROMPTS, build_prompt, schema_of
 from sqlpilot.summary import Difference
 
@@ -453,105 +460,12 @@ def test_hardness_sits_in_a_details_block_with_pooled_rows_and_a_caption() -> No
     block = card[card.index("<details>") : card.index("</details>")]
     assert "| All human-checked languages | easy | 200 |" in block
     assert "| English (en) | easy | 100 |" in block
-    assert (
-        "Whiskers: paired 95% interval of the change. Only en easy sits above zero."
-        in card
-    )
+    assert "Whiskers: paired 95% interval of the change." in card
+    assert "Every bar sits above zero except de easy." in card
     flat = _card({"en": (2, 2)})
     assert "No bar sits above zero." in flat
     many = _card({"en": (4, 2), "de": (4, 2)})
-    assert "Only en easy and de easy sit above zero." in many
-
-
-def test_other_models_are_compared_on_their_shared_questions_with_sizes() -> None:
-    base, tuned = _pair({"en": (4, 2)})
-    seven = _answers({"en": range(40)}, 5)
-    four = _answers({"en": range(100)}, 3)
-    options = CardOptions(
-        ("it",),
-        "someone/data",
-        "mit",
-        "someone/model",
-        "disjoint",
-        others=(("OmniSQL-7B", seven), ("Qwen3.5-4B, system turn", four)),
-    )
-    card = build_card(base, tuned, ["easy"] * 100, {}, options)
-    assert "### Compared with other models" in card
-    assert "| OmniSQL-7B | English (en) | 40 | 20.0% (8) |" in card
-    assert "| Qwen3.5-4B, system turn | English (en) | 100 | 34.0% (34) |" in card
-    assert "OmniSQL-7B (7B) is larger than SQLinguist-4B (4B)." in card
-    assert "Qwen3.5-4B (" not in card
-    assert "Compared with other models" not in _card({"en": (4, 2)})
-
-
-def _versus_card(others: list[Prediction], base_every: int = 2) -> str:
-    base, tuned = _pair({"en": (4, base_every)})
-    options = CardOptions(
-        ("it",),
-        "someone/data",
-        "mit",
-        "someone/model",
-        "disjoint",
-        others=(("OmniSQL-7B", others),),
-    )
-    return build_card(base, tuned, ["easy"] * 100, {}, options)
-
-
-def test_the_comparison_sentence_sits_after_the_results_and_follows_the_intervals() -> (
-    None
-):
-    slow = _answers({"en": range(100)}, 2)
-    for p in slow:
-        p["seconds"] = 4.0
-    card = _versus_card(slow)
-    sentence = (
-        "On English, SQLinguist-4B (4B) is level with OmniSQL-7B (7B), within noise"
-        " (+0.0 points), and answers about 4 times faster."
-    )
-    assert sentence in card
-    assert card.index("(accuracy.png)") < card.index(sentence)
-    assert card.index(sentence) < card.index("### Compared with other models")
-    assert "On English" not in _card({"en": (4, 2)})
-
-
-def test_the_comparison_sentence_claims_a_lead_only_with_an_interval_above_zero() -> (
-    None
-):
-    weak = _answers({"en": range(100)}, 20)
-    assert "is ahead of OmniSQL-7B (7B) (+" in _versus_card(weak)
-    strong = _answers({"en": range(100)}, 1)
-    assert "is behind OmniSQL-7B (7B) (" in _versus_card(strong, 20)
-
-
-def test_the_comparison_range_is_ordered_by_value_and_a_mixed_verdict_reads_whole() -> (
-    None
-):
-    base, tuned = _pair({"en": (4, 2), "de": (2, 4)})
-    other = _answers({"en": range(100)}, 20) + _answers({"de": range(100)}, 1)
-    options = CardOptions(
-        ("it",),
-        "someone/data",
-        "mit",
-        "someone/model",
-        "disjoint",
-        others=(("OmniSQL-7B", other),),
-    )
-    card = build_card(base, tuned, ["easy"] * 100, {}, options)
-    assert (
-        "is ahead of OmniSQL-7B (7B) in English, and behind OmniSQL-7B (7B) in German"
-        in card
-    )
-    match = re.search(r"\(([+-][\d.]+) to ([+-][\d.]+) points\)", card)
-    assert match
-    assert float(match[1]) < float(match[2])
-
-
-def test_a_lower_case_size_in_a_label_gets_the_larger_than_sentence(
-    tmp_path: Path,
-) -> None:
-    other = _predictions(tmp_path / "other.jsonl", 5)
-    card = _run(tmp_path, {}, ("train_db",), "--other", f"sqlcoder-7b-2={other}")
-    assert "sqlcoder-7b-2 (7B) is larger than SQLinguist-4B (4B)." in card
+    assert "Every bar sits above zero." in many
 
 
 def test_the_snippet_reads_any_fence_tag_and_crlf_schemas() -> None:
@@ -570,15 +484,6 @@ def test_pooled_hardness_rows_leave_out_machine_made_languages() -> None:
     block = card[card.index("<details>") : card.index("</details>")]
     assert "| All human-checked languages | easy | 100 |" in block
     assert "All languages" not in block
-
-
-def test_the_other_option_reads_label_and_path(tmp_path: Path) -> None:
-    other = _predictions(tmp_path / "other.jsonl", 5)
-    card = _run(tmp_path, {}, ("train_db",), "--other", f"Big-9B={other}")
-    assert "| Big-9B | English (en) | 20 |" in card
-    assert "Big-9B (9B) is larger than SQLinguist-4B (4B)." in card
-    with pytest.raises(SystemExit):
-        _ = _run(tmp_path, {}, ("train_db",), "--other", "no-path")
 
 
 def test_training_data_facts_come_from_the_rows_and_the_training_json(
@@ -794,9 +699,12 @@ def test_the_first_chart_is_the_change_with_the_paired_interval() -> None:
 
 def test_the_pooled_row_leads_the_table_and_the_summary() -> None:
     card = _card({"en": (4, 2), "de": (3, 3), "it": (4, 2)})
-    assert card.index(
-        "Across all human-checked languages pooled, tuning gains 12.5"
-    ) < (card.index("Tuning gains"))
+    lead = (
+        "**SQLinguist-4B gains 12.5 points over Qwen3.5-4B on the test sets that"
+        " people checked.**"
+    )
+    assert card.index(lead) < card.index("Tuning gains")
+    assert "Across all human-checked languages pooled" not in card
     row = next(x for x in card.splitlines() if x.startswith("| All human-checked"))
     assert row.startswith("| All human-checked languages | 200 | 29.5% (59) |")
     assert "Italian" not in row
@@ -876,63 +784,7 @@ def test_the_format_check_option_reads_a_predictions_file(tmp_path: Path) -> Non
     assert "the base model moves by at most" in card
 
 
-def test_the_other_models_table_links_the_hub_model_and_gives_seconds() -> None:
-    base, tuned = _pair({"en": (4, 2)})
-    seven = _answers({"en": range(40)}, 5)
-    for p in seven:
-        p["seconds"] = 2.5
-    options = CardOptions(
-        ("it",),
-        "someone/data",
-        "mit",
-        "someone/model",
-        "disjoint",
-        others=(("OmniSQL-7B", seven),),
-        other_hubs=(("OmniSQL-7B", "Org/OmniSQL-7B"),),
-    )
-    card = build_card(base, tuned, ["easy"] * 100, {}, options)
-    section = card.split("### Compared with other models")[1].split("###")[0]
-    assert (
-        "[OmniSQL-7B](https://huggingface.co/Org/OmniSQL-7B) | English (en) | 40"
-        in section
-    )
-    assert section.rstrip().splitlines()[-1].endswith("| 2.50 | 1.00 |")
-    assert (
-        "Other model seconds per question | SQLinguist-4B seconds per question"
-        in section
-    )
-    assert "same seeded sample of question indices in every language" in section
-    assert "same harness, with the same prompt and scorer" in section
-
-
-def test_other_hub_needs_a_matching_other_label(tmp_path: Path) -> None:
-    other = _predictions(tmp_path / "other.jsonl", 5)
-    with pytest.raises(SystemExit):
-        _ = _run(tmp_path, {}, ("train_db",), "--other-hub", "Ghost=Org/Ghost")
-    with pytest.raises(SystemExit):
-        _ = _run(
-            tmp_path,
-            {},
-            ("train_db",),
-            "--other",
-            f"Big-9B={other}",
-            "--other-hub",
-            "Big-9B",
-        )
-    card = _run(
-        tmp_path,
-        {},
-        ("train_db",),
-        "--other",
-        f"Big-9B={other}",
-        "--other-hub",
-        "Big-9B=Org/Big-9B",
-    )
-    assert "[Big-9B](https://huggingface.co/Org/Big-9B)" in card
-
-
 def test_the_reproduce_block_makes_every_row_of_the_table(tmp_path: Path) -> None:
-    other = _predictions(tmp_path / "other.jsonl", 5, ("en", "it"))
     card = _run(
         tmp_path,
         {},
@@ -941,10 +793,6 @@ def test_the_reproduce_block_makes_every_row_of_the_table(tmp_path: Path) -> Non
         "--base-single-turn",
         "--adapter-subfolder",
         "adapter",
-        "--other",
-        f"Big-9B={other}",
-        "--other-hub",
-        "Big-9B=Org/Big-9B",
     )
     repro = card.split("## Reproduce")[1].split("## Licence")[0]
     ours = "--dataset YOUR_KAGGLE_USER/ours"
@@ -955,11 +803,6 @@ def test_the_reproduce_block_makes_every_row_of_the_table(tmp_path: Path) -> Non
         f"--model /kaggle/input/tuned/adapter --single-turn {extra} {version}\n"
         in repro
     )
-    assert (
-        f"--slug sqlpilot-big-9b {ours} --hub-model Org/Big-9B"
-        f" --languages en,it --limit 20 {extra} {version}\n"
-    ) in repro
-    assert "pull --user YOUR_KAGGLE_USER --slug sqlpilot-big-9b --out out\n" in repro
     assert (
         "uv run pilot-charts out/predictions-base.jsonl out/predictions-adapter.jsonl"
         " --dev-json dev_en.json --out charts --machine-made it\n"
@@ -987,12 +830,32 @@ def test_optional_training_keys_are_printed_when_given(tmp_path: Path) -> None:
     assert "scheduler" not in _run(tmp_path, {})
 
 
-def test_the_snippet_opens_the_database_read_only_with_a_worked_example() -> None:
+def test_the_snippet_builds_its_own_database_and_the_demo_schema_runs() -> None:
     card = _card({"en": (4, 2)})
     assert 'sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)' in card
-    assert "concert_singer" in card
-    assert '"How many singers do we have?"' in card
-    assert "SELECT count(*) FROM singer" in card
+    assert "import tempfile" in card
+    assert "db.executescript(" in card
+    assert (
+        "schema=schema_of(path), question='Wie viele Konzerte gab es im Jahr 2014?'"
+        in card
+    )
+    assert 'schema_of("db.sqlite")' not in card
+    db = sqlite3.connect(":memory:")
+    _ = db.executescript(DEMO_SCHEMA)
+    assert [r[0] for r in db.execute("SELECT name FROM sqlite_master")] == [
+        "singer",
+        "concert",
+    ]
+
+
+def test_the_widget_carries_a_german_question_in_the_prompt_format() -> None:
+    front = _card({"en": (4, 2)}).split("---")[1]
+    assert "widget:" in front
+    assert "  text: |-" in front
+    assert "    CREATE TABLE singer" in front
+    assert "    Question: Wie viele Konzerte gab es im Jahr 2014?" in front
+    assert "Hint: None" in front
+    assert "German- or Hindi-speaking analyst" in _card({"en": (4, 2)})
 
 
 def test_a_script_note_appears_only_at_the_first_mention(tmp_path: Path) -> None:
@@ -1170,25 +1033,39 @@ def test_bird_rows_get_their_own_section_and_stay_out_of_the_spider_numbers() ->
     base, tuned = _pair({"en": (4, 2)})
     bird = _answers({"bird": range(40)}, 4)
     plain = _card({"en": (4, 2)})
-    options = replace(_options(), bird=(("OmniSQL-7B", bird),))
+    options = replace(
+        _options(),
+        bird=(
+            ("Qwen3.5-4B", bird),
+            ("SQLinguist-4B", _answers({"bird": range(40)}, 2)),
+            ("OmniSQL-7B", bird),
+        ),
+    )
     card = build_card(base, tuned, ["easy"] * 100, {}, options)
     assert "### BIRD dev (English)" in card
     assert "never trained on BIRD" in card
-    assert "OmniSQL was trained on BIRD train" in card
-    assert "| OmniSQL-7B | 40 | 25.0% (10) | [" in card
-    assert "| 1.00 |" in card
-    assert "BIRD dev" not in plain
+    assert "| Qwen3.5-4B | 40 | 25.0% (10) | [" in card
+    assert "| OmniSQL-7B |" not in card
+    assert card.count("On BIRD dev (40 English questions)") == 1
+    assert "a change of +25.0 points with a paired 95% interval of [" in card
+    assert "OmniSQL-7B, a supervised fine-tune nearly twice this size," in card
+    assert "reports 63.9% in its own pipeline" in card
+    assert card.index("On BIRD dev (40") < card.index("| Qwen3.5-4B | 40")
+    assert card.index("| Qwen3.5-4B | 40") < card.index("In our harness")
+    assert "OmniSQL-7B scored 25.0% and SQLinguist-4B scored 50.0%" in card
+    assert "so this is not a general comparison" in card
+    assert "### BIRD dev" not in plain
+    assert "On BIRD dev (" not in plain
     assert "English (en) | 100" in card
-    assert "bird" not in card.split("### BIRD dev (English)")[0].lower().replace(
-        "bird dev", ""
-    )
+    before = card.split("### BIRD dev (English)")[0].lower()
+    assert "bird" not in before.replace("bird dev", "")
 
 
 def test_bird_overlap_adds_accuracy_without_the_named_databases() -> None:
     bird = _answers({"bird": range(40)}, 4)
     options = replace(
         _options(),
-        bird=(("OmniSQL-7B", bird),),
+        bird=(("Qwen3.5-4B", bird),),
         bird_overlap=("formula_1",),
         bird_db_ids=tuple("formula_1" if i < 10 else "other" for i in range(40)),
     )
@@ -1201,7 +1078,7 @@ def test_bird_overlap_adds_accuracy_without_the_named_databases() -> None:
 
 def test_bird_trained_changes_the_training_sentence() -> None:
     bird = _answers({"bird": range(40)}, 4)
-    options = replace(_options(), bird=(("OmniSQL-7B", bird),), bird_trained=True)
+    options = replace(_options(), bird=(("Qwen3.5-4B", bird),), bird_trained=True)
     card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
     assert "never trained on BIRD" not in card
     assert "birdsql/bird23-train-filtered" in card
@@ -1224,7 +1101,7 @@ def test_bird_overlap_needs_bird_predictions_and_dev(
 def test_bird_overlap_database_missing_from_the_dev_file_is_refused() -> None:
     options = replace(
         _options(),
-        bird=(("OmniSQL-7B", _answers({"bird": range(40)}, 4)),),
+        bird=(("Qwen3.5-4B", _answers({"bird": range(40)}, 4)),),
         bird_overlap=("formula1",),
         bird_db_ids=("formula_1",) * 40,
     )
@@ -1235,7 +1112,7 @@ def test_bird_overlap_database_missing_from_the_dev_file_is_refused() -> None:
 def test_bird_dev_file_shorter_than_the_predictions_is_refused() -> None:
     options = replace(
         _options(),
-        bird=(("OmniSQL-7B", _answers({"bird": range(40)}, 4)),),
+        bird=(("Qwen3.5-4B", _answers({"bird": range(40)}, 4)),),
         bird_overlap=("formula_1",),
         bird_db_ids=("formula_1",) * 20,
     )
@@ -1246,7 +1123,7 @@ def test_bird_dev_file_shorter_than_the_predictions_is_refused() -> None:
 def test_bird_trained_card_does_not_claim_spider_only_training_or_no_hints() -> None:
     options = replace(
         _options(),
-        bird=(("OmniSQL-7B", _answers({"bird": range(40)}, 4)),),
+        bird=(("Qwen3.5-4B", _answers({"bird": range(40)}, 4)),),
         bird_trained=True,
     )
     card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
@@ -1259,41 +1136,96 @@ def test_bird_trained_training_data_names_both_sources(tmp_path: Path) -> None:
     assert "come from Spider and BIRD" in card
 
 
+def test_the_gap_column_and_sentence_are_computed_from_the_rows() -> None:
+    card = _card({"en": (4, 2), "de": (3, 3)})
+    assert "| Gap to English, base / tuned (points) |" in card
+    assert "| German (de) | 100 | 34.0% (34) | 34.0% (34) | +0.0 |" in card
+    assert "| +9.0 / -16.0 |" in card
+    assert "the gap to English is +9.0 points for Qwen3.5-4B" in card
+    assert "so it widened by 7.0 points" in card
+    narrowed = _card({"en": (4, 2), "de": (5, 2)})
+    assert "so it narrowed by" in narrowed
+    assert "closes that gap" not in card + narrowed
+
+
+def test_the_card_makes_no_claim_about_other_small_models_or_speed() -> None:
+    card = _card({"en": (4, 2)})
+    for banned in (
+        "reinforcement learning",
+        "majority voting",
+        "agent steps",
+        "faster",
+        "seconds per",
+        "outside translation service",
+    ):
+        assert banned not in card
+
+
+def test_the_hatched_caption_appears_only_with_machine_made_languages() -> None:
+    assert "Hatched" not in _card({"en": (4, 2)})
+    assert "Hatched bars are machine-translated." in _card({"en": (4, 2), "it": (4, 2)})
+
+
+def test_different_hardware_names_the_batch_sizes_and_dtypes_from_the_rows() -> None:
+    base, tuned = _pair({"en": (4, 2)})
+    for row in base:
+        loose = cast("dict[str, Any]", row)
+        loose["batch_size"] = 8
+        loose["dtype"] = "float16"
+    for row in tuned:
+        loose = cast("dict[str, Any]", row)
+        loose["batch_size"] = 1
+        loose["dtype"] = "bfloat16"
+    options = replace(_options(), different_hardware=True)
+    card = build_card(base, tuned, ["easy"] * 100, {}, options)
+    assert "batch sizes 8 (base) and 1 (tuned)" in card
+    assert "float16" in card
+    assert "bfloat16" in card
+    assert "different hardware" in card.lower() or "different batch or GPU" in card
+    plain = build_card(base, tuned, ["easy"] * 100, {}, _options())
+    assert "(base) and 1 (tuned)" not in plain
+
+
+def test_the_selection_note_and_the_intended_user_are_on_the_card() -> None:
+    card = _card({"en": (4, 2)})
+    assert "chosen by their scores on Spider dev" in card
+    assert "not a sealed test" in card
+    assert "BIRD dev was not used for any choice" in card
+    assert "German- or Hindi-speaking analyst" in card
+
+
+def test_the_data_line_points_at_the_v2_config_and_the_sources_are_listed() -> None:
+    options = replace(
+        _options(),
+        source_datasets=("birdsql/bird23-train-filtered", "seeklhy/SynSQL-2.5M"),
+    )
+    card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
+    front = card.split("---")[1]
+    assert '- "birdsql/bird23-train-filtered"' in front
+    assert '- "seeklhy/SynSQL-2.5M"' in front
+    assert "the `v2` config" not in card
+
+
+def test_the_data_config_key_points_the_data_line_at_it(tmp_path: Path) -> None:
+    card = _run(tmp_path, {"data_config": "v2"})
+    assert "the `v2` config of" in card
+    assert "default config is the first release's Spider part" in card
+
+
+def test_adaption_lines_follow_the_results() -> None:
+    options = replace(_options(), adaption=("## How Adaption was used", "", "Line."))
+    card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
+    assert card.index("## How Adaption was used") > card.index(
+        "### Results by hardness"
+    )
+    assert card.index("## How Adaption was used") < card.index("## Limitations")
+
+
 def test_the_hardware_option_replaces_the_kaggle_sentence() -> None:
     assert "on a Kaggle T4" in _card({"en": (4, 2)})
     card = _card({"en": (4, 2)}, replace(_options(), hardware="on an RTX 4090"))
     assert "greedy with thinking off, on an RTX 4090. Changes are" in card
     assert "Kaggle T4" not in card
-
-
-def test_other_models_scored_with_another_prompt_version_are_not_called_the_same() -> (
-    None
-):
-    base, tuned = _pair({"en": (4, 2)})
-    others = (("OmniSQL-7B", _answers({"en": range(100)}, 3)),)
-    same = replace(_options(), others=others, other_prompt_version="v2")
-    card = build_card(base, tuned, ["easy"] * 100, {}, same)
-    assert "with the same prompt and scorer" in card
-    options = replace(_options(), others=others, other_prompt_version="v1")
-    card = build_card(base, tuned, ["easy"] * 100, {}, options)
-    assert "same prompt and scorer" not in card
-    assert "The other models got prompt version v1" in card
-    assert "SQLinguist-4B got prompt version v2" in card
-
-
-def test_other_models_reproduce_lines_carry_their_own_prompt_version() -> None:
-    base, tuned = _pair({"en": (4, 2)})
-    options = replace(
-        _options(),
-        others=(("OmniSQL-7B", _answers({"en": range(100)}, 3)),),
-        other_hubs=(("OmniSQL-7B", "Org/OmniSQL-7B"),),
-        other_prompt_version="v1",
-    )
-    card = build_card(base, tuned, ["easy"] * 100, {}, options)
-    other = next(x for x in card.splitlines() if "--hub-model Org/OmniSQL-7B" in x)
-    assert other.endswith("--prompt-version v1")
-    tuned_line = next(x for x in card.splitlines() if "--slug sqlpilot-tuned" in x)
-    assert tuned_line.endswith("--prompt-version v2")
 
 
 def test_a_previous_release_gets_its_own_heading() -> None:
@@ -1317,11 +1249,8 @@ def test_previous_needs_a_matching_ablation(tmp_path: Path) -> None:
 
 def test_the_bird_note_and_the_bird_measurement_reach_the_card() -> None:
     bird = _answers({"bird": range(40)}, 4)
-    options = replace(
-        _options(), bird=(("OmniSQL-7B", bird),), bird_note="Run on a local GPU."
-    )
+    options = replace(_options(), bird=(("Qwen3.5-4B", bird),))
     card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
-    assert "Run on a local GPU." in card.split("### BIRD dev (English)")[1]
     assert "measured on Spider and BIRD dev" in card
     assert "Spider dev and BIRD dev have been public" in card
     assert "measured on Spider only" in _card({"en": (4, 2)})
