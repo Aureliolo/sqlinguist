@@ -3,7 +3,7 @@
 import json
 from typing import TYPE_CHECKING, Any
 
-from sqlpilot.adaption import load_stages, section, sentence
+from sqlpilot.adaption import Totals, load_stages, totals, translation_table
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -60,46 +60,17 @@ def test_counts_come_from_the_files_and_the_original_is_left_out(
     assert stage.per_database == 2
 
 
-def test_the_section_reports_sent_returned_and_kept_per_language(
+def test_the_totals_count_the_asked_returned_and_kept_translations(
     tmp_path: Path,
 ) -> None:
-    training = _training(tmp_path)
-    text = "\n".join(section(load_stages(training, tmp_path), training))
-    assert text.startswith("## How Adaption was used")
-    assert "3 BIRD questions were uploaded" in text
-    assert "1 of 6 requested translations did not come back" in text
-    assert "dropped 2" in text
-    assert "kept 3." in text
-    assert "| German (de) | 3 | 2 |" in text
-    assert "| All languages | 5 | 3 |" in text
-    assert "rank 16, alpha 32, epochs 1 and learning rate 0.0003" in text
-    assert "1,234 rows" in text
-    assert "Run id" not in text
-    assert "Visualize" not in text
+    found = totals(load_stages(_training(tmp_path), tmp_path))
+    assert found == Totals(languages=2, asked=6, returned=5, kept=3, sent=3)
 
 
-def test_a_run_id_appears_only_when_the_training_file_has_one(tmp_path: Path) -> None:
-    training = {**_training(tmp_path), "autoscientist_run": "run-7"}
-    assert "Run id: run-7." in "\n".join(
-        section(load_stages(training, tmp_path), training)
-    )
-
-
-def test_the_dataset_card_version_leaves_out_the_tuning_line(tmp_path: Path) -> None:
-    training = _training(tmp_path)
-    stages = load_stages(training, tmp_path)
-    text = "\n".join(section(stages, training, tuning=False))
-    assert "AutoScientist" not in text
-    assert "Adaptive Data" in text
-
-
-def test_no_stages_give_no_text() -> None:
-    assert section([], {}) == []
-    assert not sentence([])
-
-
-def test_the_sentence_names_the_service_and_the_counts(tmp_path: Path) -> None:
-    stages = load_stages(_training(tmp_path), tmp_path)
-    assert sentence(stages) == (
-        "Adaption's Adaptive Data translated 3 BIRD questions into 2 languages."
-    )
+def test_the_table_lists_returned_and_kept_per_language_and_in_all(
+    tmp_path: Path,
+) -> None:
+    text = "\n".join(translation_table(load_stages(_training(tmp_path), tmp_path)))
+    assert "| Language | BIRD returned | BIRD kept |" in text
+    assert "| German | 3 | 2 |" in text
+    assert "| **All** | **5** | **3** |" in text

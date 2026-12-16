@@ -8,26 +8,43 @@ adaptive_data and source_datasets as card.py describes.
 """
 
 import json
+import re
 import shutil
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
-from sqlpilot.adaption import Stage, load_stages, section
+from sqlpilot.adaption import (
+    BIRD,
+    SPIDER,
+    Stage,
+    load_stages,
+    totals,
+    translation_table,
+)
 from sqlpilot.release import (
-    CITATION,
     DEV_NAMES,
     NAMES,
     SOURCE_IDS,
+    TRAIN_FILE,
+    counts,
     sections,
     size_category,
 )
 from sqlpilot.spiderdata import read_jsonl, write_jsonl
+from sqlpilot.summary import join_names
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 V2_FILE = "data/v2.jsonl"
-SOURCE_NAMES = {"spider": "Spider", "bird": "BIRD", "synsql": "SynSQL-2.5M"}
+SOURCE_NAMES = {
+    "spider": "Spider train",
+    "bird": "BIRD train (filtered)",
+    "synsql": "SynSQL-2.5M",
+}
+HF_DATASET = "Aureliolo/sqlinguist-spider-multilingual"
+MODEL_URL = "https://huggingface.co/Aureliolo/SQLinguist-4B"
+SQL_BLOCK = re.compile(r"```sql\n(.*?)\n```", re.DOTALL)
 LICENCE_IDS = {"CC BY-SA 4.0": "cc-by-sa-4.0", "Apache-2.0": "apache-2.0"}
 
 
@@ -55,42 +72,158 @@ def v2_rows(training: dict[str, Any], folder: Path) -> list[dict[str, object]]:
 
 
 def _source_table(rows: list[dict[str, object]]) -> list[str]:
-    lines = ["| Source | Licence | Rows | Databases |", "| --- | --- | --- | --- |"]
+    lines = [
+        "| Source | Licence | Rows | Databases |",
+        "| --- | --- | ---: | ---: |",
+    ]
     for source, count in Counter(str(r["source"]) for r in rows).most_common():
         found = [r for r in rows if r["source"] == source]
         licences = sorted({str(r["licence"]) for r in found})
         databases = len({r["db_id"] for r in found})
         name = SOURCE_NAMES.get(source, source)
-        lines.append(f"| {name} | {', '.join(licences)} | {count:,} | {databases} |")
+        lines.append(f"| {name} | {', '.join(licences)} | {count:,} | {databases:,} |")
     return lines
 
 
 def _language_table(rows: list[dict[str, object]]) -> list[str]:
     counts = Counter(str(r["language"]) for r in rows)
-    lines = ["| Language | Rows |", "| --- | --- |"]
-    lines += [
-        f"| {NAMES.get(x, x)} ({x}) | {counts[x]:,} |"
-        for x in sorted(counts, key=lambda x: (x != "en", x))
+    names = sorted(counts, key=lambda x: (x != "en", x))
+    half = (len(names) + 1) // 2
+    left, right = names[:half], names[half:]
+    lines = [
+        "| Language | Rows | | Language | Rows |",
+        "| --- | ---: | --- | --- | ---: |",
     ]
+    for i, x in enumerate(left):
+        other = right[i] if i < len(right) else None
+        second = f"{NAMES[other]} | {counts[other]:,}" if other is not None else " | "
+        lines.append(f"| {NAMES[x]} | {counts[x]:,} | | {second} |")
     return lines
 
 
-def _bird_pick(stages: list[Stage]) -> list[str]:
-    found = [s for s in stages if s.source == SOURCE_NAMES["bird"]]
-    if not found:
+def _example(rows: list[dict[str, object]]) -> list[str]:
+    found = next(
+        (r for r in rows if r["source"] == "spider" and r["language"] == "de"), None
+    )
+    if found is None:
         return []
-    stage = found[0]
-    cap = f", at most {stage.per_database} per database" if stage.per_database else ""
+    question = str(found["prompt"]).rsplit("Question: ", 1)[1].strip()
+    sql = SQL_BLOCK.search(str(found["completion"]))
+    query = sql[1].strip() if sql else str(found["completion"])
     return [
-        "### How the BIRD questions were picked",
+        "## One row of `v2`",
+        "",
+        "| Field | Example |",
+        "| --- | --- |",
+        f"| `source` | `{found['source']}` |",
+        f"| `language` | `{found['language']}` |",
+        f"| `db_id` | `{found['db_id']}` |",
+        f"| `licence` | `{found['licence']}` |",
+        (
+            "| `prompt` | System text, then the schema with example values,"
+            f" `Hint: None`, and the question: *{question}* |"
+        ),
+        f"| `completion` | `{query}`, inside a sql code block |",
+        "",
+        "The prompt is the full user turn the model saw.",
+        "",
+    ]
+
+
+def _configs(
+    rows: list[dict[str, object]], stages: list[Stage], out: Path, dev: list[str]
+) -> list[str]:
+    spider = next((s.sent for s in stages if s.source == SPIDER), 0)
+    lines = [
+        "| Config | Split | Rows | What it holds |",
+        "| --- | --- | ---: | --- |",
+        (
+            f"| `v2` | train | {len(rows):,} | The rows SQLinguist-4B was trained on,"
+            " as prompt and completion |"
+        ),
+    ]
+    for x in dev:
+        total = sum(counts(out / f"data/dev_{x}.jsonl")[0].values())
+        what = f"Spider dev questions, machine-translated into {DEV_NAMES[x]}"
+        lines.append(f"| `dev_{x}` | test | {total:,} | {what} |")
+    first = sum(counts(out / TRAIN_FILE)[0].values())
+    what = f"Spider part of the first release: {spider:,} English questions and their"
+    lines.append(f"| `default` | train | {first:,} | {what} translations |")
+    return lines
+
+
+def _steps(stages: list[Stage], rows: list[dict[str, object]]) -> list[str]:
+    by_source = {s.source: s for s in stages}
+    spider = by_source.get(SPIDER)
+    bird = by_source.get(BIRD)
+    total = totals(stages)
+    synsql = sum(r["source"] == "synsql" for r in rows)
+    pick = (
+        f"A stratified sample of {spider.sent:,} Spider train questions."
+        if spider
+        else ""
+    )
+    if bird:
+        cap = f", at most {bird.per_database} per database" if bird.per_database else ""
+        pick += (
+            f" The {bird.sent:,} hardest runnable BIRD train questions{cap}, with"
+            " BIRD dev databases skipped."
+        )
+    return [
+        f"1. **Pick questions.** {pick.strip()}",
+        (
+            "2. **Protect values.** A value from the gold SQL that the question holds"
+            " once, as a whole word, became a placeholder. It went back in after"
+            " translation, so names and numbers survive."
+        ),
+        (
+            "3. **Translate.** Adaption's Adaptive Data, in raw processing mode,"
+            f" translated all {total.sent:,} questions into {total.languages}"
+            " languages. BIRD hints stay in English."
+        ),
+        (
+            "4. **Check.** A script dropped a translation that lost or invented a"
+            " placeholder, came back unchanged or empty, was mostly in the wrong"
+            " script (Japanese, Chinese, Hindi), or lost a SQL value or a code-like"
+            " name from the English question."
+        ),
+        (
+            "5. **Assemble.** Translated rows joined the English Spider and BIRD"
+            f" train rows and {synsql:,} SynSQL-2.5M rows. Each row is written in the"
+            " prompt format the model uses."
+        ),
         "",
         (
-            f"The {stage.sent:,} hardest runnable questions of the BIRD train set were"
-            " chosen. Hardness is Spider's classifier applied to the BIRD SQL text,"
-            " with the longest SQL first within a level"
-            f"{cap}. Databases that also appear in BIRD dev were skipped, and the"
-            " sample is seeded. The questions were translated and the English"
-            " hints were kept."
+            f"Of {total.asked:,} requested translations, {total.returned:,} came back"
+            f" and {total.kept:,} passed the checks."
+        ),
+        "",
+        "<details>",
+        "<summary>Translations returned and kept, per language</summary>",
+        "",
+        *translation_table(stages),
+        "",
+        "</details>",
+        "",
+    ]
+
+
+def _test_sets(out: Path, dev: list[str]) -> list[str]:
+    if not dev:
+        return []
+    names = [NAMES[x] for x in dev]
+    fallback = [
+        f"{sum(counts(out / f'data/dev_{x}.jsonl')[1].values())} in {NAMES[x]}"
+        for x in dev
+    ]
+    return [
+        f"## Test sets {join_names([f'`dev_{x}`' for x in dev])}",
+        "",
+        (
+            f"No public Spider dev set exists in {' or '.join(names)}, so we made"
+            " these with the same pipeline. They run on the stock Spider dev"
+            " databases. People have not checked them. A few questions are still in"
+            f" English: {join_names(fallback)}, marked `english_fallback`."
         ),
         "",
     ]
@@ -99,66 +232,76 @@ def _bird_pick(stages: list[Stage]) -> list[str]:
 def _body(
     rows: list[dict[str, object]],
     stages: list[Stage],
-    training: dict[str, Any],
-    first: list[str],
+    out: Path,
+    dev: list[str],
 ) -> list[str]:
     databases = len({r["db_id"] for r in rows})
+    languages = len({r["language"] for r in rows})
+    tests = join_names([f"{NAMES[x]}" for x in dev])
+    intro = (
+        f"{len(rows):,} text-to-SQL training rows from {databases:,} databases,"
+        f" with questions in {languages} languages. This is the exact data"
+        f" [SQLinguist-4B]({MODEL_URL}) was trained on."
+    )
+    if dev:
+        intro += f" It also holds Spider dev in {tests} as test sets."
     return [
-        "# SQLinguist training data: multilingual text-to-SQL",
+        "# SQLinguist training data",
         "",
-        (
-            "This dataset holds the data behind SQLinguist-4B, a Qwen3.5-4B LoRA"
-            " tuned for text-to-SQL in several languages. It has two parts: the"
-            " rows the current model was trained on (config `v2`), and the Spider"
-            " part of the first release (config `default`) with two extra test sets."
-        ),
+        intro,
         "",
-        "## Config v2",
+        "```python",
+        "from datasets import load_dataset",
         "",
-        (
-            f"{len(rows):,} rows from {databases} databases, each with the prompt and"
-            " completion the model saw. Columns: source, language, db_id, licence,"
-            " prompt, completion. The prompt holds the system text, the schema, the"
-            " hint and the question. The completion is a fenced SQL block."
-        ),
+        f'rows = load_dataset("{HF_DATASET}", "v2", split="train")',
+        "```",
+        "",
+        "## Configs",
+        "",
+        *_configs(rows, stages, out, dev),
+        "",
+        *_example(rows),
+        "## What is in it",
         "",
         *_source_table(rows),
         "",
         *_language_table(rows),
         "",
-        *_bird_pick(stages),
-        "### What was left out",
-        "",
         (
-            "formula_1 is a BIRD dev database. It is not in these rows, even where"
-            " Spider train holds it."
+            "English rows are the original questions plus all SynSQL-2.5M rows. Every"
+            " other language is a translation of Spider and BIRD train questions. The"
+            " SQL is never changed."
         ),
         "",
-        *section(stages, training, tuning=False),
-        "## Config default and the dev sets",
+        "## How it was made",
         "",
-        "This part is the first release. It holds Spider train questions only.",
+        *_steps(stages, rows),
+        *_test_sets(out, dev),
+        "## Limitations",
         "",
-        *first,
-        "## Databases",
-        "",
+        "- Translations were checked by script, not by people. Some will read oddly.",
         (
-            "The SQLite databases are not included. Get them from the Spider and BIRD"
-            " releases."
+            "- No Spider dev or BIRD dev database is in the training rows. BIRD dev's"
+            " formula_1 database is removed too, although Spider train holds it."
+        ),
+        (
+            "- The SQLite databases are not included. Get them from the Spider, BIRD"
+            " and SynSQL-2.5M releases."
         ),
         "",
-        "## Licence and citation",
+        "## Licence",
         "",
         (
-            "Each row carries its licence. Spider and BIRD rows are CC BY-SA 4.0,"
-            " SynSQL-2.5M rows are Apache-2.0. The dataset as a whole is released"
-            " under CC BY-SA 4.0, since the share-alike terms of Spider and BIRD"
-            " apply to the rows that come from them."
+            "Each row carries its own licence. Spider and BIRD rows are CC BY-SA 4.0"
+            " and SynSQL-2.5M rows are Apache-2.0. The dataset as a whole is CC BY-SA"
+            " 4.0, since Spider's and BIRD's share-alike terms apply."
         ),
         "",
-        "```",
-        CITATION,
-        "```",
+        (
+            "Built from Spider ([Yu et al., 2018](https://aclanthology.org/D18-1425/)),"
+            " BIRD ([Li et al., 2023](https://arxiv.org/abs/2305.03111)) and"
+            " SynSQL-2.5M ([Li et al., 2025](https://arxiv.org/abs/2503.02240))."
+        ),
         "",
     ]
 
@@ -177,7 +320,7 @@ def write_v2(live: Path, training_json: Path, out: Path) -> None:
     shutil.rmtree(out / "data", ignore_errors=True)
     _ = shutil.copytree(live / "data", out / "data")
     _ = write_jsonl(out / V2_FILE, rows)
-    configs, first, languages, _ = sections(out, dev_languages)
+    configs, _, languages, _ = sections(out, dev_languages)
     languages = sorted(
         {*languages, *(str(r["language"]) for r in rows)},
         key=lambda x: (x != "en", x),
@@ -191,16 +334,13 @@ def write_v2(live: Path, training_json: Path, out: Path) -> None:
         "tags:",
         "- text-to-sql",
         "- sql",
-        "- multilingual",
-        "multilinguality:",
-        "- multilingual",
         "source_datasets:",
         *(f"- {x}" for x in dict.fromkeys(sources)),
         "language:",
         *(f"- {x}" for x in languages),
         "task_categories:",
-        "- table-question-answering",
         "- text-generation",
+        "- table-question-answering",
         "size_categories:",
         f"- {size_category(len(rows))}",
         "configs:",
@@ -215,5 +355,8 @@ def write_v2(live: Path, training_json: Path, out: Path) -> None:
     if not licences <= set(LICENCE_IDS):
         msg = f"a row licence has no known id: {sorted(licences - set(LICENCE_IDS))}"
         raise ValueError(msg)
-    text = "\n".join([*front, *_body(rows, stages, training, first)])
+    text = "\n".join([
+        *front,
+        *_body(rows, stages, out, sorted(dev_languages, key=list(NAMES).index)),
+    ])
     _ = (out / "README.md").write_text(text, encoding="utf-8", newline="\n")

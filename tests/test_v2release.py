@@ -86,11 +86,11 @@ def test_the_card_has_a_v2_config_licences_and_rows_per_language(
     assert "    path: data/v2.jsonl" in front
     assert "- seeklhy/SynSQL-2.5M" in front
     assert "- xlangai/spider" in front
-    assert "| Spider | CC BY-SA 4.0 | 1 | 1 |" in card
+    assert "| Spider train | CC BY-SA 4.0 | 1 | 1 |" in card
     assert "| SynSQL-2.5M | Apache-2.0 | 1 | 1 |" in card
-    assert "| English (en) | 2 |" in card
-    assert "| German (de) | 1 |" in card
-    assert "formula_1 is a BIRD dev database" in card
+    assert "| English | 2 | | German | 1 |" in card
+    assert "multilingual" not in front
+    assert "BIRD dev's formula_1 database is removed too" in card
     assert "STALE-README" not in card
 
 

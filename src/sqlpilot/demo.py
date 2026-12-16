@@ -78,6 +78,10 @@ CREDIT = (
     "Questions and gold SQL are from Spider (Yu et al., 2018) and MultiSpider"
     " (Dou et al., 2023), CC BY-SA 4.0."
 )
+SPACE_CREDIT = (
+    "Questions and gold SQL come from Spider (Yu et al., 2018) and MultiSpider"
+    " (Dou et al., 2023), both CC BY-SA 4.0."
+)
 TERMS = (
     "Base: {base} before tuning. Tuned: {tuned}. Gold: the reference SQL from"
     " Spider. A query counts as right when it returns the same rows as gold."
@@ -463,27 +467,31 @@ def _view(
 def space_readme(options: Options, languages: Sequence[Difference]) -> str:
     """Return the README of the static Space that serves the page."""
     count = f"{len(languages)} language{'' if len(languages) == 1 else 's'}"
+    links = " · ".join(f"[{n}]({u})" for n, u in _links(options))
     return "\n".join([
         "---",
         f"title: {options.tuned_name} examples",
+        "colorFrom: blue",
+        "colorTo: gray",
         "sdk: static",
         "app_file: index.html",
         "pinned: false",
+        f"short_description: Questions in {count}, the SQL two models wrote",
         "---",
         "",
         f"# {options.tuned_name} examples",
         "",
         (
-            f"A static page of stored predictions from {options.tuned_name} and its"
-            f" base model, {options.base_name}, on Spider dev questions in {count}."
-            " Nothing runs when you open it. The model is not served here."
+            f"Real Spider dev questions in {count}, with the SQL that"
+            f" {options.base_name} and {options.tuned_name} wrote for each. For each"
+            " language you see questions the tuning fixed, questions it broke and"
+            " questions both models miss."
         ),
         "",
-        PLATFORM,
+        "These are stored outputs from the evaluation run. No model runs on this page.",
         "",
-        *(f"- [{n}]({u})" for n, u in _links(options)),
-        "",
-        _sources_line(languages, options),
+        *([links, ""] if links else []),
+        SPACE_CREDIT,
         "",
     ])
 
@@ -495,11 +503,6 @@ def _links(options: Options) -> list[tuple[str, str]]:
         ("Training dataset", options.dataset_url),
     )
     return [(name, url) for name, url in found if url is not None]
-
-
-def _sources_line(languages: Sequence[Difference], options: Options) -> str:
-    names = _sources([d.language for d in languages], options.machine_made).strip()
-    return f"{CREDIT} {names}"
 
 
 def _title(options: Options) -> str:
@@ -685,7 +688,7 @@ def main(argv: list[str] | None = None) -> None:
             databases=[],
         )
         _ = args.space_readme.write_text(
-            space_readme(options, compare(base, tuned)), encoding="utf-8"
+            space_readme(options, compare(base, tuned)), encoding="utf-8", newline="\n"
         )
 
 

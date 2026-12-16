@@ -148,7 +148,7 @@ def _train_rows(
     )
 
 
-def _counts(path: Path) -> tuple[Counter[str], Counter[str]]:
+def counts(path: Path) -> tuple[Counter[str], Counter[str]]:
     total: Counter[str] = Counter()
     fallback: Counter[str] = Counter()
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -175,7 +175,7 @@ def sections(
     out: Path, dev_languages: list[str]
 ) -> tuple[list[str], list[str], list[str], int]:
     """Return the config lines, body lines, languages and train rows so far."""
-    train = _counts(out / TRAIN_FILE)
+    train = counts(out / TRAIN_FILE)
     languages = sorted(
         {*train[0], *dev_languages}, key=lambda lang: (lang != "en", lang)
     )
@@ -206,7 +206,7 @@ def sections(
             "",
             DEV_NOTE.format(language=language, name=DEV_NAMES[language]),
             "",
-            *_table(f"Dev {DEV_NAMES[language]}", _counts(out / path)),
+            *_table(f"Dev {DEV_NAMES[language]}", counts(out / path)),
             "",
         ]
     return configs, body, languages, sum(train[0].values())
@@ -214,7 +214,7 @@ def sections(
 
 def _card(out: Path, dev_languages: list[str]) -> str:
     configs, body, languages, rows = sections(out, dev_languages)
-    others = len(_counts(out / TRAIN_FILE)[0]) - 1
+    others = len(counts(out / TRAIN_FILE)[0]) - 1
     body = [
         "# Multilingual Spider text-to-SQL",
         "",

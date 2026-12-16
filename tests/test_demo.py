@@ -692,11 +692,16 @@ def test_a_style_only_fix_fills_the_sample_only_after_the_meaning_fixes() -> Non
 def test_the_space_readme_names_the_page_and_its_licence() -> None:
     base, tuned = fixtures()
     text = space_readme(Options(("it",)), compare(base, tuned))
-    assert text.startswith("---\ntitle: SQLinguist-4B examples\nsdk: static\n")
+    head = ["---", "title: SQLinguist-4B examples", "colorFrom: blue"]
+    assert text.startswith("\n".join([*head, "colorTo: gray", "sdk: static", ""]))
+    assert (
+        "short_description: Questions in 2 languages, the SQL two models wrote" in text
+    )
     assert "# SQLinguist-4B examples" in text
-    assert "Nothing runs when you open it" in text
-    assert "CC BY-SA 4.0" in text
-    assert "2 languages" in text
+    assert "No model runs on this page." in text
+    assert "Spider (Yu et al., 2018) and MultiSpider (Dou et al., 2023)" in text
+    assert "both CC BY-SA 4.0" in text
+    assert "Spider dev questions in 2 languages" in text
 
 
 def test_a_legend_says_what_the_highlight_marks() -> None:
