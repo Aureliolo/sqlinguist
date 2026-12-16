@@ -197,12 +197,14 @@ def test_the_card_snippet_builds_the_schema_the_pilot_scores(
     assert _snippet_schema_of(card)(str(db)) == schema_of(db, version)
 
 
-def test_the_reproduce_commands_name_a_non_default_prompt_version(
+def test_the_reproduce_commands_always_name_the_prompt_version(
     tmp_path: Path,
 ) -> None:
     v1 = _run(tmp_path, {}, ("train_db",), "--prompt-version", "v1")
     assert v1.split("## Reproduce")[1].count("--prompt-version v1") >= 2
-    assert "--prompt-version" not in _run(tmp_path, {}).split("## Reproduce")[1]
+    v2 = _run(tmp_path, {}).split("## Reproduce")[1]
+    assert v2.count("--prompt-version v2") >= 2
+    assert "--prompt-version v1" not in v2
 
 
 @pytest.mark.parametrize("extra", [(), ("--adapter",), ("--single-turn",)])
@@ -679,13 +681,14 @@ def test_reproduce_commands_follow_the_options_and_bibtex_is_given(
     repro = card.split("## Reproduce")[1]
     assert (
         "push --user YOUR_KAGGLE_USER --slug sqlpilot-base"
-        " --dataset YOUR_KAGGLE_USER/ours --extra it=/kaggle/input/ours/dev_it.jsonl\n"
+        " --dataset YOUR_KAGGLE_USER/ours --extra it=/kaggle/input/ours/dev_it.jsonl"
+        " --prompt-version v2\n"
     ) in repro
     assert (
         "push --user YOUR_KAGGLE_USER --slug sqlpilot-tuned"
         " --dataset YOUR_KAGGLE_USER/tuned --dataset YOUR_KAGGLE_USER/ours"
         " --model /kaggle/input/tuned/adapter --single-turn"
-        " --extra it=/kaggle/input/ours/dev_it.jsonl\n"
+        " --extra it=/kaggle/input/ours/dev_it.jsonl --prompt-version v2\n"
     ) in repro
     assert "--slug sqlpilot-base --out out\n" in repro
     assert "--slug sqlpilot-tuned --out out\n" in repro
@@ -946,11 +949,15 @@ def test_the_reproduce_block_makes_every_row_of_the_table(tmp_path: Path) -> Non
     repro = card.split("## Reproduce")[1].split("## Licence")[0]
     ours = "--dataset YOUR_KAGGLE_USER/ours"
     extra = "--extra it=/kaggle/input/ours/dev_it.jsonl"
-    assert f"--slug sqlpilot-base {ours} --single-turn {extra}\n" in repro
-    assert f"--model /kaggle/input/tuned/adapter --single-turn {extra}\n" in repro
+    version = "--prompt-version v2"
+    assert f"--slug sqlpilot-base {ours} --single-turn {extra} {version}\n" in repro
+    assert (
+        f"--model /kaggle/input/tuned/adapter --single-turn {extra} {version}\n"
+        in repro
+    )
     assert (
         f"--slug sqlpilot-big-9b {ours} --hub-model Org/Big-9B"
-        f" --languages en,it --limit 20 {extra}\n"
+        f" --languages en,it --limit 20 {extra} {version}\n"
     ) in repro
     assert "pull --user YOUR_KAGGLE_USER --slug sqlpilot-big-9b --out out\n" in repro
     assert (
@@ -1250,3 +1257,142 @@ def test_bird_trained_training_data_names_both_sources(tmp_path: Path) -> None:
     card = _run(tmp_path, {}, ("a", "b"), "--bird-trained")
     assert "2 Spider and BIRD train databases" in card
     assert "come from Spider and BIRD" in card
+
+
+def test_the_hardware_option_replaces_the_kaggle_sentence() -> None:
+    assert "on a Kaggle T4" in _card({"en": (4, 2)})
+    card = _card({"en": (4, 2)}, replace(_options(), hardware="on an RTX 4090"))
+    assert "greedy with thinking off, on an RTX 4090. Changes are" in card
+    assert "Kaggle T4" not in card
+
+
+def test_other_models_scored_with_another_prompt_version_are_not_called_the_same() -> (
+    None
+):
+    base, tuned = _pair({"en": (4, 2)})
+    others = (("OmniSQL-7B", _answers({"en": range(100)}, 3)),)
+    same = replace(_options(), others=others, other_prompt_version="v2")
+    card = build_card(base, tuned, ["easy"] * 100, {}, same)
+    assert "with the same prompt and scorer" in card
+    options = replace(_options(), others=others, other_prompt_version="v1")
+    card = build_card(base, tuned, ["easy"] * 100, {}, options)
+    assert "same prompt and scorer" not in card
+    assert "The other models got prompt version v1" in card
+    assert "SQLinguist-4B got prompt version v2" in card
+
+
+def test_other_models_reproduce_lines_carry_their_own_prompt_version() -> None:
+    base, tuned = _pair({"en": (4, 2)})
+    options = replace(
+        _options(),
+        others=(("OmniSQL-7B", _answers({"en": range(100)}, 3)),),
+        other_hubs=(("OmniSQL-7B", "Org/OmniSQL-7B"),),
+        other_prompt_version="v1",
+    )
+    card = build_card(base, tuned, ["easy"] * 100, {}, options)
+    other = next(x for x in card.splitlines() if "--hub-model Org/OmniSQL-7B" in x)
+    assert other.endswith("--prompt-version v1")
+    tuned_line = next(x for x in card.splitlines() if "--slug sqlpilot-tuned" in x)
+    assert tuned_line.endswith("--prompt-version v2")
+
+
+def test_a_previous_release_gets_its_own_heading() -> None:
+    base, tuned = _pair({"en": (4, 2)})
+    options = replace(
+        _options(),
+        ablations=(("SQLinguist-4B v1", base),),
+        ablation_notes=(("SQLinguist-4B v1", "The first release."),),
+        previous=("SQLinguist-4B v1",),
+    )
+    card = build_card(base, tuned, ["easy"] * 100, {}, options)
+    assert "### Previous release: SQLinguist-4B v1" in card
+    assert "### Ablation: SQLinguist-4B v1" not in card
+    assert "### Ablation: English-only" in _ablation_card({"en": (4, 2)})
+
+
+def test_previous_needs_a_matching_ablation(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        _ = _run(tmp_path, {}, ("train_db",), "--previous", "nothing")
+
+
+def test_the_bird_note_and_the_bird_measurement_reach_the_card() -> None:
+    bird = _answers({"bird": range(40)}, 4)
+    options = replace(
+        _options(), bird=(("OmniSQL-7B", bird),), bird_note="Run on a local GPU."
+    )
+    card = build_card(*_pair({"en": (4, 2)}), ["easy"] * 100, {}, options)
+    assert "Run on a local GPU." in card.split("### BIRD dev (English)")[1]
+    assert "measured on Spider and BIRD dev" in card
+    assert "Spider dev and BIRD dev have been public" in card
+    assert "measured on Spider only" in _card({"en": (4, 2)})
+
+
+def _sourced(tmp_path: Path, rows: list[dict[str, str]], notes: list[str]) -> str:
+    dev = tmp_path / "dev.json"
+    _ = dev.write_text(
+        json.dumps([{"sql": EASY, "db_id": "dev_db"}] * 20), encoding="utf-8"
+    )
+    manifest = tmp_path / "manifest.jsonl"
+    _ = manifest.write_text("".join(json.dumps(r) + "\n" for r in rows), "utf-8")
+    info = tmp_path / "training.json"
+    _ = info.write_text(
+        json.dumps({"train_file": manifest.name, "data_notes": notes}),
+        encoding="utf-8",
+    )
+    main([
+        str(_predictions(tmp_path / "base.jsonl", 4)),
+        str(_predictions(tmp_path / "tuned.jsonl", 2)),
+        "--dev-json",
+        str(dev),
+        "--training",
+        str(info),
+        "--hf-dataset",
+        "someone/data",
+        "--model-id",
+        "someone/model",
+        "--license",
+        "mit",
+        "--out",
+        str(tmp_path / "card"),
+    ])
+    return (tmp_path / "card" / "README.md").read_text(encoding="utf-8")
+
+
+def test_rows_with_a_source_get_a_licence_table_and_the_notes(tmp_path: Path) -> None:
+    rows = [
+        {"source": "spider", "licence": "CC BY-SA 4.0", "db_id": "a", "language": "en"},
+        {"source": "spider", "licence": "CC BY-SA 4.0", "db_id": "b", "language": "de"},
+        {"source": "synsql", "licence": "Apache-2.0", "db_id": "c", "language": "en"},
+    ]
+    card = _sourced(tmp_path, rows, ["formula_1 was removed from the rows."])
+    assert "from 3 Spider and SynSQL-2.5M train databases." in card
+    assert "| Spider | CC BY-SA 4.0 | 2 | 2 |" in card
+    assert "| SynSQL-2.5M | Apache-2.0 | 1 | 1 |" in card
+    assert "formula_1 was removed from the rows." in card
+
+
+def test_a_training_row_in_a_bird_dev_database_is_refused(tmp_path: Path) -> None:
+    bird = tmp_path / "bird.json"
+    _ = bird.write_text(
+        json.dumps([{"db_id": "formula_1"}, {"db_id": "other"}]), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="formula_1"):
+        _ = _run(
+            tmp_path,
+            {},
+            ("formula_1",),
+            "--bird",
+            f"X={_predictions(tmp_path / 'b.jsonl', 2, ('bird',))}",
+            "--bird-dev",
+            str(bird),
+        )
+    card = _run(
+        tmp_path,
+        {},
+        ("train_db",),
+        "--bird",
+        f"X={_predictions(tmp_path / 'b.jsonl', 2, ('bird',))}",
+        "--bird-dev",
+        str(bird),
+    )
+    assert "Nor does any of the 2 BIRD dev databases." in card
